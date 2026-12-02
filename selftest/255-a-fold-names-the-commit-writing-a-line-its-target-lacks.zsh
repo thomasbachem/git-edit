@@ -22,13 +22,13 @@ _ST_OUT_HAS "or where to make them in place" "or make them in place with 'git ed
 _ST_OUT_HAS "its trailer naming the writer" "^git-edit: error – --edits: 1 edit(s) replace text ${LK_T:0:7} lacks .* – written by $(git rev-parse ':/LK writes charlie' | cut -c1-7)\$"
 _ST_OUT_LACKS "before any replay" 'Conflict during the fold'
 # One taking that line back to what the target holds merges there clean, dissolving in the replay
+# – refused, naming the commit writing it back
 _ST_RUN --amend-into="$LK_T" --edits '{"f.txt": [["charlie as written later", "charlie"], ["alpha", "alpha fixed"]]}'
-_ST_EQ "an edit taking a later line back to the target's lands beside the rest" \
-	"$RC:$(git show "$(git rev-parse ':/LK target')":f.txt | tr '\n' '|'):$(git show HEAD:f.txt | tr '\n' '|')" \
-	"0:alpha fixed|bravo|charlie|:alpha fixed|bravo|charlie as written later|"
+_ST_EQ "an edit taking a later line back to the target's refuses, nothing landed" "$RC:$(git rev-parse HEAD)" "1:$LK_TIP"
+_ST_OUT_HAS "naming the commit writing it back" "^  f.txt:3 – $(git rev-parse --short=7 ':/LK writes charlie') (LK writes charlie)$"
 # One the target holds folds as before
-_ST_RUN --amend-into="$(git rev-parse ':/LK target')" --edits '{"f.txt": [["bravo", "bravo fixed"]]}'
-_ST_EQ "an edit of a line the target holds lands" "$RC:$(git show "$(git rev-parse ':/LK target')":f.txt | tr '\n' '|')" "0:alpha fixed|bravo fixed|charlie|"
+_ST_RUN --amend-into="$LK_T" --edits '{"f.txt": [["bravo", "bravo fixed"]]}'
+_ST_EQ "an edit of a line the target holds lands" "$RC:$(git show "$(git rev-parse ':/LK target')":f.txt | tr '\n' '|')" "0:alpha|bravo fixed|charlie|"
 # A staged fold of the same line stops at its own step, the pause naming the writer
 _ST_PZ_NEW lk2
 _ST_PZ_C f.txt $'alpha\nbravo\ncharlie' "LK2 base"

@@ -94,8 +94,8 @@ _ST_EQ "a fold's stop taking in a later commit whole, its step skipped, refuses"
 _ST_OUT_HAS "naming the commit left out" 'RP10 later only f – f.txt (left out as emptied)'
 _ST_RUN --abort
 git checkout -q -- f.txt
-# While a fold of the very change a later commit made,
-# no stop on its file, lands with that commit dropped as emptied
+# While a fold of the very change a later commit made, no stop on its file, isn't refused as
+# taking that commit in – it dissolves against the commit undoing it, refused as that
 _ST_PZ_NEW rp11
 print -l 1 2 3 4 5 6 7 8 9 > f.txt && print -l a b c > g.txt && git add -A && git commit -qm "RP11 base"
 print -l 1 2 3 4 5 6 7 8 T9 > f.txt && git commit -qam "RP11 T edit 9"
@@ -107,8 +107,11 @@ print -l a bL c > g.txt && git add g.txt
 _ST_RUN --amend-into="$RP_B"
 git -C "${$(_ST_PZ_WT):-$ST_NO_WT}" rebase --skip >/dev/null 2>&1
 _ST_RUN --continue
-_ST_EQ "a fold of a change a later commit made, no stop on its file, lands" "$RC:$(git log --format=%s | tr '\n' '|')" "0:RP11 top|RP11 U undo L|RP11 T edit 9|RP11 base|"
-_ST_OUT_HAS "that commit dropped as emptied" 'dropped: [0-9a-f]* RP11 L edit b'
+_ST_EQ "a fold of a change a later commit made, no stop on its file, refuses as dissolving" \
+	"$RC:$(git log --format=%s | tr '\n' '|')" "1:RP11 top|RP11 U undo L|RP11 L edit b|RP11 T edit 9|RP11 base|"
+_ST_OUT_HAS "naming the commit undoing it" "^  g.txt:2 – $(git rev-parse --short=7 ':/RP11 U undo L') (RP11 U undo L)$"
+_ST_OUT_LACKS "not as taking in the commit git left out" 'left out as emptied'
+_ST_RUN --abort
 # Commits sharing author, second and subject alike: the victim named is the replay of its own pick
 _ST_PZ_NEW rp2
 _RP_C f.txt "RP2 base" 1 2 3 4 5 6 7 8 9 10 11 12

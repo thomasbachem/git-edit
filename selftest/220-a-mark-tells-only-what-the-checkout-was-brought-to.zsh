@@ -37,34 +37,34 @@ _ST_RUN --commit --text "MK2 C" --edits='{"g": [["g5\n", "C5\n"]]}'
 _ST_EQ "a mark the checkout's own landings and undos followed still counts, a hand revert kept" \
 	"$RC:$(sed -n 2p f):$(tr -d '\n' < g):$(git status --porcelain | tr '\n' ' ')" "0:l2:g1B2g3g4C5g6: M f  M g "
 
-# RC-4: a fold of staged content below a peer's landing on its file – the replay brings
-# the landing into the commit, and the sync merges it into the file from what the fold
-# read, which once took the entry alone and left the file taking the landing back
+# RC-4: A fold of staged content below a peer's landing whose sync couldn't run, the copy
+# predating it – the replay would bring the landing into the commit, so the fold dissolves
+# there and refuses, naming the copy's update, the file and its staging as they were
+
+# Makes repo <name> holding the caller's commit of `f` line 7, a peer's of line 2 on top
 _MK220_FOLD () {
 	# Args: <repo name> – the caller's commit of `f` line 7, a peer's of line 2 on top
 	_MK220_REPO "$1"
 	GIT_EDIT_ACTOR=mk-b _ST_RUN --commit --text "MK own f" --edits='{"f": [["l7\n", "B7\n"]]}'
 	MK_X=$(git rev-parse HEAD)
-	GIT_EDIT_ACTOR=mk-a _ST_RUN --commit --text "MK peer f" --edits='{"f": [["l2\n", "A2\n"]]}'
+	GIT_EDIT_ACTOR=mk-a _ST_RUN_UNSYNCED --commit --text "MK peer f" --edits='{"f": [["l2\n", "A2\n"]]}'
 }
 _MK220_FOLD mk3
 print -l l1 l2 l{3..5} B6 B7 l{8..12} > f
 git add f
+MK_T=$(git rev-parse HEAD)
 GIT_EDIT_ACTOR=mk-b _ST_RUN --amend-into="$MK_X"
-_ST_EQ "a staged fold below a peer's landing brings the landing into the file" \
-	"$RC:$(tr -d '\n' < f):$(git status --porcelain | tr '\n' ' ')" "0:l1A2l3l4l5B6B7l8l9l10l11l12:"
-# Edits made since on a line beside the landing's write nothing
-# – named with the merge from what the fold read, the path recorded
+_ST_EQ "a staged fold below a peer's landing refuses, branch, file and staging untouched" \
+	"$RC:$(git rev-parse HEAD):$(tr -d '\n' < f):$(git status --porcelain | tr '\n' ' ')" "1:${MK_T}:l1l2l3l4l5B6B7l8l9l10l11l12:M  f "
+_ST_OUT_HAS "naming the copy's update" "^  Your copy of f predates ${MK_T:0:7} (MK peer f), another session's landing – bring it up to date"
+# Edits made since on a line beside the landing's stay as they were too
 _MK220_FOLD mk4
 print -l l1 l2 l{3..5} B6 B7 l{8..12} > f
 git add f
-MK_T=$(git write-tree)
 print -l l1 l2 W3 l4 l5 B6 B7 l{8..12} > f
 GIT_EDIT_ACTOR=mk-b _ST_RUN --amend-into="$MK_X"
-_ST_EQ "edits since conflicting with it stay as they were" \
-	"$RC:$(tr -d '\n' < f):$(git show :f | sed -n 2p)" "0:l1l2W3l4l5B6B7l8l9l10l11l12:A2"
-_ST_OUT_HAS "named with the merge from what the fold read" "cat-file --filters ${MK_T:0:12}:f > .* git merge-file -- f "
-_ST_EQ "and recorded as left unbrought" "$(cut -f2 .git/git-edit-unbrought 2>/dev/null)" "f"
+_ST_EQ "edits since stay as they were" \
+	"$RC:$(tr -d '\n' < f):$(git show :f | sed -n 2p)" "1:l1l2W3l4l5B6B7l8l9l10l11l12:l2"
 # A fold at the tip, its file edited since, keeps the edits – nothing merged, nothing named
 _MK220_REPO mk5
 print -l l1 l2 l{3..5} B6 l{7..12} > f
@@ -74,14 +74,6 @@ _ST_RUN --amend-into=HEAD
 _ST_EQ "a fold at the tip keeps the file's later edits" \
 	"$RC:$(sed -n 6p f):$(sed -n 7p f):$(git status --porcelain | tr '\n' ' ')" "0:B6:W7: M f "
 _ST_OUT_LACKS "naming no merge" "git merge-file"
-# Where the sync can't run, the file stays, its merge named
-_MK220_FOLD mk6
-print -l l1 l2 l{3..5} B6 B7 l{8..12} > f
-git add f
-MK_T=$(git write-tree)
-GIT_EDIT_ACTOR=mk-b _ST_RUN_UNSYNCED --amend-into="$MK_X"
-_ST_EQ "a fold whose sync can't run leaves the file" "$RC:$(sed -n 2p f)" "0:l2"
-_ST_OUT_HAS "naming the merge that brings the replay's change in" "cat-file --filters ${MK_T:0:12}:f > .* git merge-file -- f "
 
 # RC-2: an undo whose sync can't run names the bare carry, which brings the undo along – once,
 # the walk read no undo as a step, so a mark at the undone tip counted as none, and a later

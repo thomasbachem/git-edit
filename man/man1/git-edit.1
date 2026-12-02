@@ -350,7 +350,11 @@ A squash ends on the tip's content \(em one whose resolutions add up to
 anything else refuses to land, naming the commits the differing lines came
 from or were lost at, and keeps its replay paused for one of them to be
 reworked there before \fB\-\-continue\fR, or for \fB\-\-abort\fR and a redo
-\(em rerere forgetting what it recorded at the stop named.
+\(em rerere forgetting what it recorded at the stop named. One that never
+paused, a \fBfixup!\fR dissolving against a later commit's content, names the
+ways on a fold's refusal does instead: that part squashed into the commit
+writing those lines back, kept at the tip, or made again on the tip \(em
+never squashed into another session's landing.
 Its replay resolves its own stops where every commit it folds touching a
 conflicted file only replaces or adds lines it can place, as a fold of staged
 changes does (see
@@ -458,11 +462,46 @@ that would pause over one refuses instead, naming it, with nothing landed.
 .IP
 The completion summary names the folded paths, ten at most and how many
 more, verifies what landed, counts commits a conflict resolution left empty
-(the rebase drops them) and notes a tip that differs from the staged result
-\(em the pre\-op tip plus the staged changes. A fold that would leave history unchanged is refused, the staged
-changes left intact \(em the case where every staged hunk is already carried
-by the target, or its fixup was stepped over by hand with
-.BR "git rebase \-\-skip" .
+(the rebase drops them) and notes a tip that a resolution of yours made differ
+from the staged result \(em the pre\-op tip plus the staged changes.
+A fold that would dissolve, wholly or in part, is refused instead, nothing applied:
+a line it deletes that a later commit moved, or a revert of a later commit's
+change, merges into the target clean, and that commit's replay writes those
+lines back. The refusal names each path and the commit that last wrote those
+lines at the tip, and the ways on \(em fold that part into that commit
+.RB ( "\-\-amend\-into=" \fIsha\fR
+with the fold's own inputs, only its lines through \fB\-\-edits\fR or
+\fB\-\-patch\fR where the path holds other changes too), or drop that commit
+.RB ( "git edit \-d " \fIsha\fR)
+where that part takes back its whole change, as a fold would leave it empty;
+commit it at the tip, the way on named alone where no later commit wrote the
+lines back; or, where your copy was older than that commit, rebuild it from
+the tip and fold again. A command is printed for staged paths and
+\fB\-\-whole\fR files, run from the checkout's top, staging committed at
+the tip as the patch \fBgit diff\-index \-\-cached\fR makes of it; for
+\fB\-\-edits\fR, \fB\-\-put\fR, \fB\-\-patch\fR, \fB\-\-rm\fR,
+\fB\-\-chmod\fR or a \fB\-\-tree\fR, and a pause an older release left,
+the refusal says instead which flag to change and which paths to cut the
+inputs to. A resume refused so
+keeps its pause for \fB\-\-abort\fR, while one whose own resolutions alone made
+the tip differ lands with the note.
+Where that commit is another session's landing, it is never offered to fold
+into: a copy predating it is to be brought up to date with what landed
+(\fB\-\-carry\fR, or rebuilt from the tip) and folded again, while a change
+meant to take its lines back is committed at the tip under \fB\-\-base\fR, as
+taking back a recent landing needs on every route. The checkout's sync record
+tells which, as the carry reads it: a file brought past the landing holds an
+edit, and one a sync left below it predates it. Where nothing tells \(em a
+file from \fB\-\-put\fR or a \fB\-\-tree\fR, or no mark covering the
+landing \(em both are named, the update first.
+A fold that would leave its target empty, taking back its whole change, is
+refused, nothing applied, naming
+.BI "git edit \-d " sha
+instead \(em judged on its whole replay, so one that also dissolves names that
+drop beside the ways on above. A fold whose fixup was stepped over by
+hand with
+.B "git rebase \-\-skip"
+is refused too, the staged changes left intact.
 .IP
 A staged path absent at \fIsha\fR that a later commit introduces is refused,
 naming that commit, as it would replay as an add/add conflict.

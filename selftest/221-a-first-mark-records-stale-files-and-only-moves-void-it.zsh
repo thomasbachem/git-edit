@@ -80,42 +80,30 @@ git checkout -q -B main HEAD
 _ST_RUN --status
 _ST_OUT_LACKS "as does a checkout resetting the branch in place" "left behind at"
 
-# RC2-3: a staged fold below a peer's landing whose merge into the file conflicts recorded the tip
-# before the fold, which holds the landing – `--status` named nothing, the bare carry had nothing to
-# carry, and the guard named a carry from the tip the fold rewrote, which cleared the record
-# Makes repo <name>: the caller's commit of `f` line 11, a peer's of line 2 on top, then
+# RC2-3: A staged fold below a peer's landing whose sync couldn't run, its staging predating it,
+# would dissolve there, so it refuses, naming the copy's update, nothing recorded and the file kept
+
+# Makes repo <name> with the caller's commit of `f` line 11, a peer's of line 2 on top, then
 # the caller's fold of staging that predates the peer's, its file edited beside the peer's line
 _RT221_FOLD () {
-	# Args: <name> [<command running the fold>]
+	# Args: <name>
 	_RT221_REPO "$1"
 	GIT_EDIT_ACTOR=sf-b _ST_RUN --commit --text "SF own f" --edits='{"f": [["l11\n", "B11\n"]]}'
 	RT_T=$(git rev-parse HEAD)
-	GIT_EDIT_ACTOR=sf-a _ST_RUN --commit --text "SF peer" --edits='{"f": [["l2\n", "A2\n"]], "u": [["u2\n", "A2\n"]]}'
+	GIT_EDIT_ACTOR=sf-a _ST_RUN_UNSYNCED --commit --text "SF peer" --edits='{"f": [["l2\n", "A2\n"]], "u": [["u2\n", "A2\n"]]}'
 	print -l l{1..5} B6 l{7..10} B11 l12 > f
 	git add f
-	RT_O=$(git write-tree)
 	print -l l1 l2 W3 l4 l5 B6 l{7..10} B11 l12 > f
-	GIT_EDIT_ACTOR=sf-b ${2:-_ST_RUN} --amend-into="$RT_T" -- f
+	GIT_EDIT_ACTOR=sf-b _ST_RUN --amend-into="$RT_T" -- f
 }
 _RT221_FOLD sf1
-_ST_EQ "the conflict records what the fold read, the base its printed merge uses" \
-	"$RC:$(cut -d' ' -f5 .git/git-edit-unbrought 2>/dev/null):$(cut -f2 .git/git-edit-unbrought 2>/dev/null)" "0:$RT_O:f"
-_ST_RUN --status
-_ST_OUT_HAS "--status names that merge" "its edits conflicting with what landed: f – merge that in, markers and all, .*--filters ${RT_O:0:12}:f > "
-_ST_RUN --carry
-_ST_EQ "the bare carry merges from there, the conflict left as it was" "$RC:$(sed -n 2p f):$(sed -n 3p f)" "1:l2:W3"
-_ST_OUT_HAS "named with that merge" "--filters ${RT_O:0:12}:f > "
-GIT_EDIT_ACTOR=sf-b _ST_RUN --commit --text "SF rest" -- f
-_ST_OUT_HAS "the guard refusing the file names the record's merge" "still sits on ${RT_O:0:7}, .*--filters ${RT_O:0:12}:f > "
-_ST_OUT_LACKS "never a carry from the tip the fold rewrote" "--carry="
-_ST_EQ "and refuses" "$RC:$(git log -1 --format=%s)" "1:SF peer"
-# With no record, the guard names the merge from the landing's own old tip, which the fold replaced
-# – a merge conflicting there, the file named as differing in landed lines, its diff to read first
-rm -f .git/git-edit-unbrought
-GIT_EDIT_ACTOR=sf-b _ST_RUN --commit --text "SF rest" -- f
-_ST_OUT_HAS "with no record, the guard names the merge from the rewritten tip's file" "Your f differs from the tip in lines that landed, the landing replaced by a rewrite since – look at 'git diff [0-9a-f]* -- f': pass --base as above only where it shows nothing but your own edits, else .*--filters ${RT_T:0:12}:f > "
-_ST_OUT_LACKS "never as a file predating it" "predates ${RT_T:0:7}"
-_ST_OUT_LACKS "no carry there either" "--carry="
+_ST_EQ "the fold refuses, nothing recorded, the file as it was" \
+	"$RC:$(git log -1 --format=%s):$([ -s .git/git-edit-unbrought ] && echo recorded):$(sed -n 3p f)" "1:SF peer::W3"
+_ST_OUT_HAS "naming the copy's update" "^  Your copy of f predates $(git rev-parse --short=7 HEAD) (SF peer), another session's landing"
+# Staging brought up to date folds below the landing, rewriting it
+git restore --staged f && print -l l1 A2 l{3..5} B6 l{7..10} B11 l12 > f && git add f
+GIT_EDIT_ACTOR=sf-b _ST_RUN --amend-into="$RT_T" -- f
+_ST_EQ "staging brought up to date folds" "$RC:$(git show HEAD:f | sed -n 6p)" "0:B6"
 # An input names its pairs on the landed line, --base first
 # – composed on the tip, it reads no checkout file, so none is merged into
 GIT_EDIT_ACTOR=sf-b _ST_RUN --commit --text "SF pair" --edits='{"f": [["A2\n", "l2\n"]]}'
@@ -132,7 +120,3 @@ print -l l{1..11} M12 > f
 GIT_EDIT_ACTOR=sf-b _ST_RUN --commit --text "SF3 mine" -- f
 _ST_OUT_HAS "a checkout missing a fold is named the carry from the fold's old tip" "--carry=${RT_T:0:12}"
 _ST_OUT_LACKS "not the merge for a landing a rewrite replaced" "replaced by a rewrite"
-# A fold whose sync can't run records the file the same, its merge named
-_RT221_FOLD sf2 _ST_RUN_UNSYNCED
-_ST_EQ "a fold whose sync can't run records what it read" \
-	"$RC:$(cut -d' ' -f5 .git/git-edit-unbrought 2>/dev/null):$(cut -f2 .git/git-edit-unbrought 2>/dev/null)" "0:$RT_O:f"

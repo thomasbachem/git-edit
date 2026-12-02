@@ -127,15 +127,20 @@ for WC_PN in wc-ps.txt $'wc-p\ts.txt'; do
 	done
 	_ST_EQ "a fold resumed after a pause re-syncs the file's own staging${${WC_PN:#wc-ps.txt}:+, a tab in its name}" "$RC:$(git status --porcelain -- "$WC_PN")" "0:"
 done
-# A fold's tip differs from what it read by what later commits replay – no hook at work
+# A copy older than a later commit's line dissolves its loss
+# of it in the replay – refused, the file kept, no hook at work
 printf 'x\na\nb\nc\n' > wc-dv.txt
 _ST_RUN --commit --text "WC dissolve base" -- wc-dv.txt
 local WC_DV=$(git rev-parse HEAD)
 printf 'x\na\nb\nc\nLATER\n' > wc-dv.txt
 _ST_RUN --commit --text "WC dissolve later" -- wc-dv.txt
+local WC_DL=$(git rev-parse HEAD)
 printf 'X2\na\nb\nc\n' > wc-dv.txt
 _ST_RUN --amend-into="$WC_DV" --whole -- wc-dv.txt
-_ST_OUT_HAS "a fold dissolving against a later commit says so" 'dissolved against a later commit'
+_ST_EQ "a fold dissolving against a later commit refuses, branch and file untouched" \
+	"$RC:$(git rev-parse HEAD):$(tr '\n' ' ' < wc-dv.txt)" "1:${WC_DL}:X2 a b c "
+_ST_OUT_HAS "naming the line and the commit writing it" "^  wc-dv.txt:5 – ${WC_DL:0:7} (WC dissolve later)$"
+_ST_OUT_HAS "and the rebuild of a stale copy" "where your copy is older than ${WC_DL:0:7}, rebuild it from the tip"
 _ST_OUT_LACKS "naming no hook, as none ran" 'hooks then changed'
 git checkout -q -- wc-dv.txt
 # A deletion folds from a subdirectory as from the top

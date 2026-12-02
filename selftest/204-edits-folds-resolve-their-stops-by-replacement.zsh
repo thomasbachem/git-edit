@@ -44,7 +44,7 @@ _ST_EQ "and the file's executable bit in every one" "$(git log --format=%H -n 51
 _ST_OUT_HAS "naming the amended commit" '  amended: [0-9a-f]* RR1 target'
 
 # A commit that changed the old text pauses as before, the commits below replayed
-# – a hook told of every commit the fold rewrote, through the pause
+# – a hook told of nothing a resume then refuses
 _ST_PZ_NEW rr2
 _ST_PZ_C init.txt i "RR2 init"
 print -l a "v=1" b c d e f g h z0 > f.txt && git add f.txt && git commit -qm "RR2 target"
@@ -66,12 +66,14 @@ _ST_EQ "its stop holds what a replay holds there – the commit below with the e
 	"$(git -C "${RR_WT:-$ST_NO_WT}" log -1 --format=%s HEAD 2>/dev/null):$(_RR_MISMATCHES "${RR_C[2]}" "$(git -C "${RR_WT:-$ST_NO_WT}" rev-parse HEAD 2>/dev/null)" 3 f.txt $'v=1\n' $'v=9\n'):$(git -C "${RR_WT:-$ST_NO_WT}" diff --name-only "${RR_C[2]}" HEAD 2>/dev/null)" \
 	"RR2 c2:0:f.txt"
 _ST_EQ "the branch untouched meanwhile" "$(git rev-parse HEAD)" "$RR_O"
+# Resolved to the commit's own content, its edit dissolves where a later commit
+# writes the old text back – refused, the pause kept, and the hook told of nothing
 _ST_RESOLVE "${RR_WT:-$ST_NO_WT}" f.txt "$(git show "${RR_C[3]}:f.txt")"
 _ST_RUN --continue
-_ST_EQ "resolved, it lands" "$RC:$(git show HEAD~6:f.txt | sed -n 2p):$(git show HEAD~4:f.txt | sed -n 2p):$(git show HEAD~3:f.txt | sed -n 2p)" "0:v=9:v=9:v=2"
-_ST_EQ "the hook told of each commit once, old to new" \
-	"$(cut -d' ' -f1 "$TMP/rr2.rewrites" 2>/dev/null | LC_ALL=C sort | tr '\n' ' '):$(cut -d' ' -f2 "$TMP/rr2.rewrites" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" \
-	"$(git rev-list -n 7 "$RR_O" | LC_ALL=C sort | tr '\n' ' '):$(git rev-list -n 7 HEAD | LC_ALL=C sort | tr '\n' ' ')"
+_ST_EQ "resolved, it refuses as dissolving, its pause kept" "$RC:$(git rev-parse HEAD):$(_ST_PZ_WT)" "1:${RR_O}:${RR_WT:-$ST_NO_WT}"
+_ST_OUT_HAS "naming the commit writing the old text back" "^  f.txt:2 – ${RR_C[5]:0:7} (RR2 c5)$"
+_ST_RUN --abort
+_ST_EQ "the hook told of nothing" "$(wc -l < "$TMP/rr2.rewrites" | tr -d ' ')" "0"
 
 # Several edits in one call, the second matching what the first made, in two files
 _ST_PZ_NEW rr3

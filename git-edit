@@ -117,9 +117,9 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
 	_VERIFY_NO_RESUME _VERIFY_IN_PLACE _VERIFY_RAN _WAITING _WHOLE_WHAT _SLOT_NEEDED _WAIT_STOP _RERERE_SCOPE_FILE _VERIFY_LOG_HELD _SLOT_WAIT_END TZA TZB ZA ZB \
 	_COUNTERPART_BY _FOLLOW_PATS _FOLLOW_READ _FOREIGN_READ _FOREIGN_TIPS _IDENTITY_WHY _ID_FOR _ID_NEW _ID_OLD _ID_OLD_N _RUN_PREMAP _TAGS_FOLLOWED _TAGS_FOLLOWED_FOR \
-	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA \
-	AT AT_RES MORE OUT SHOWN _READ_STDIN _RERUN_ARGS _RERUN_DUE _RERUNS _GATE_GUARD _VERIFY_PASSED _VERIFY_PRIOR \
-	_RERUN_BY _RACE_NOTE
+	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET \
+	AT AT_ALL AT_RES LATER MORE OUT PEER_AT PEERS_READ SHOWN _READ_STDIN _RERUN_ARGS _RERUN_DUE _RERUNS _GATE_GUARD _VERIFY_PASSED _VERIFY_PRIOR \
+	_RERUN_BY _RACE_NOTE _FOLD_PATHS _FOLD_WORDS
 
 # A switch set to 0, false, no or off is off, as most tools read one
 for _V in GIT_EDIT_NO_AUTO_OPEN GIT_EDIT_NO_RERUN GIT_EDIT_NO_RESOLVE GIT_EDIT_NO_REPLAY GIT_EDIT_NO_SELF_RESOLVE GIT_EDIT_PROGRESS; do
@@ -590,6 +590,8 @@ typeset -A WHOLE_IDX
 typeset -a _LANDED_OWN _LANDED_INPUTS _LANDED_PUTS
 # The checkout a fold of staged content re-synced, the tree it read and each path it folded
 typeset -a _FOLD_READ
+# A fold's input form and the paths it put from outside, as `_FOLD_FORM` notes them
+typeset -a _FOLD_PATHS _FOLD_WORDS
 
 # Tracks whether a status trailer was emitted, so the global trap doesn't
 # put an `error …` line on top of an explicit `ok …` or `conflict …` one
@@ -10387,7 +10389,26 @@ _REFUSE_SQUASH_TIP () {
 	_PRINT_TIP_SOURCES "$WT" "$OLD" "$NEW" "$4" >&2
 	AT=$REPLY
 	(( ${#reply} )) && _RERERE_FORGET_REFUSED "$AT" "${reply[@]}"
-	[ -n "$_STATE_OWNED" ] || exit 1
+	if [ -z "$_STATE_OWNED" ]; then
+		# No pause holds the replay, so the ways on name the branch's commit that one was rebuilt from
+		# – another session's landing never squashed into, as a fold never folds into one
+		if [ -n "$AT" ] && (( ! ${#reply} )); then
+			local K=$(git -C "$WT" log -1 --date=raw --format='%an%x01%ae%x01%ad%x01%s' "$AT" 2>/dev/null) LINE
+			local B=$(git -C "$WT" rev-parse -q --verify "$4^" 2>/dev/null) REF=${REF:-$STATE_BRANCH} PEERS_READ=""
+			local -A PEER_KEYS
+			for LINE in ${(f)"$(git -C "$WT" log --date=raw --format='%H %an%x01%ae%x01%ad%x01%s' ${B:+^$B} "$OLD" 2>/dev/null)"}; do
+				[ "${LINE#* }" = "$K" ] && AT=${LINE%% *} && break
+			done
+			if [ -n "$REF" ] && _DISSOLVED_PEER "$K"; then
+				_PRINT_DISSOLVED_WAYS keep "$AT" "$4"
+			else
+				_PRINT_DISSOLVED_WAYS squash "$AT" "$4"
+			fi
+		else
+			_PRINT_DISSOLVED_WAYS keep "" "$4"
+		fi
+		exit 1
+	fi
 	_CLEANUP_HOOK=""
 	[ "$STATE_TIP_REFUSED" = "$NEW" ] || _STATE_NOTE "tip_refused=$NEW"
 	_PRINT_TIP_REWORK "$WT" "$AT"
@@ -10412,6 +10433,386 @@ _REFUSE_ANCHORED_TIP () {
 	ECHO_E "\e[0;31m  Run it again under GIT_EDIT_NO_SELF_RESOLVE=1, which leaves each of its stops to you – $(_FOLD_SOURCE) untouched.\e[0m" >&2
 	_RERERE_FORGET_RUN=1
 	exit 1
+}
+
+# Refuses a fold whose fixup empties its target, a stop with nothing to resolve,
+# where the drop lands the fold, naming it – else replays on for the dissolve check, the target
+# kept empty and named in `_EMPTIED_TARGET` where it had a change, the replay's status in `REPLY`
+_REFUSE_EMPTIED_TARGET () {
+	# Args: <worktree> <fold's fixup> <target> <fold's tree>
+	local WT=$1 GD BELOW
+	local -i RC
+	REPLY=2
+	[ -z "$(_UNMERGED_IN "$WT")" ] || return 0
+	GD=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) || return 0
+	[[ "$(tail -1 "$GD/rebase-merge/done" 2>/dev/null)" == "fixup $2"* ]] || return 0
+	BELOW=$(git -C "$WT" rev-parse -q --verify 'HEAD^^{tree}' 2>/dev/null) || BELOW=$(git hash-object -t tree /dev/null)
+	[ "$(git -C "$WT" write-tree 2>/dev/null)" = "$BELOW" ] || return 0
+	# Replayed on, the tip the drop would build – one off the fold is a dissolve
+	if GIT_EDITOR=true git -C "$WT" -c commit.cleanup=verbatim commit -q --amend --allow-empty --no-edit --no-verify >/dev/null 2>&1; then
+		_RENORM_RESUME_CMD
+		_REBASE_FIRST_RUN "$REPLY"
+		RC=$?
+		if (( ! RC )) && [ "$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)" != "$(git rev-parse "$4^{tree}" 2>/dev/null)" ]; then
+			[ "$(git rev-parse "$3^{tree}" 2>/dev/null)" = "$(git rev-parse -q --verify "$3^^{tree}" 2>/dev/null || git hash-object -t tree /dev/null)" ] || \
+				_EMPTIED_TARGET=$3
+			REPLY=0
+			return 0
+		fi
+	fi
+	PRINT_ERR "The fold would leave ${3:0:7} ($(git log -1 --format=%s "$3" 2>/dev/null)) empty, taking back its whole change – nothing was applied"
+	_LAST_ERROR+=" – drop it instead: git edit -d ${3:0:7}"
+	ECHO_E "\e[0;31m  Drop it instead, which takes its change out the same way: 'git edit -d ${3:0:7}' – $(_FOLD_SOURCE) untouched.\e[0m" >&2
+	exit 1
+}
+
+# Refuses a fold whose replay ends off the fold applied to the tip – part of it merged into its
+# target and a later commit's replay wrote those lines back – naming each range and the branch's
+# commit that last wrote it, nothing applied, a resume keeping its pause for the cancel
+_REFUSE_DISSOLVED () {
+	# Args: <new tip> <fold's tree> <pre-op tip> <target> <branch ref> [resume] – a resume landing
+	#       where only its stops' resolutions made the tip differ, theirs by design
+	local NEW=$1 OLD_TIP=$3 TGT=$4 REF=$5 BASE FILE R RUN SHA LN PREV="" FIRST LAST LINE AT="" PEERS_READ="" P
+	local -i COUNT N A SHOWN=0 MORE=0 LATER=0
+	local -a FILES RANGES BLAMED ORDER OUT H AT_ALL OWN_AT
+	local -A RANK RESOLVED_AT TREE_OF KEY_OF BRANCH_OF PATHS_OF CLEAN_OF PEER_KEYS PEER_AT
+	[ -n "$2" ] && [ "$(git rev-parse "$NEW^{tree}" 2>/dev/null)" != "$(git rev-parse "$2^{tree}" 2>/dev/null)" ] || return 0
+	BASE=$(git rev-parse -q --verify "$TGT^" 2>/dev/null)
+	# The replay's commits, the target first, and the branch's each was rebuilt from
+	for LINE in ${(f)"$(git log --reverse --date=raw --format='%H %T %an%x01%ae%x01%ad%x01%s' ${BASE:+^$BASE} "$NEW" 2>/dev/null)"}; do
+		SHA=${LINE%% *} LINE=${LINE#* }
+		ORDER+=("$SHA")
+		RANK[$SHA]=${#ORDER}
+		TREE_OF[$SHA]=${LINE%% *}
+		KEY_OF[$SHA]=${LINE#* }
+	done
+	for LINE in ${(f)"$(git log --date=raw --format='%H %an%x01%ae%x01%ad%x01%s' ${BASE:+^$BASE} "$3" 2>/dev/null)"}; do
+		BRANCH_OF[${LINE#* }]=${LINE%% *}
+	done
+	for SHA in ${=STATE_RESOLVED}; do RESOLVED_AT[$SHA]=1; done
+	FILES=(${(f)"$(_TREE_CHANGES "$2" "$NEW")"})
+	for FILE in "${FILES[@]}"; do
+		# Each hunk as "<new start>:<new count>:<old start>:<old count>", an empty count being 1
+		RANGES=(${(f)"$(git diff -U0 --no-renames --no-ext-diff --no-textconv --no-color "$2" "$NEW" -- ":(literal)$FILE" 2>/dev/null | \
+			LC_ALL=C sed -nE 's/^@@ -([0-9]+)(,([0-9]+))? \+([0-9]+)(,([0-9]+))? @@.*/\4:\6:\1:\3/p')"})
+		# A binary or a file gone whole – the last commit touching it
+		if (( ! ${#RANGES} )) || ! git cat-file -e "$NEW:$FILE" 2>/dev/null; then
+			_DISSOLVED_SOURCE "$(git log -1 --format=%H ${BASE:+$BASE..}"$NEW" -- ":(literal)$FILE" 2>/dev/null)" "$FILE"
+			continue
+		fi
+		for R in "${RANGES[@]}"; do
+			H=("${(@s.:.)R}")
+			COUNT=${H[2]:-1}
+			# Lines the fold holds and the tip lacks – the last commit writing around where they were
+			if (( ! COUNT )); then
+				N=$(git cat-file blob "$NEW:$FILE" 2>/dev/null | LC_ALL=C awk 'END { print NR }')
+				A=$(( H[1] ? H[1] : 1 ))
+				LN=" ${H[3]}"
+				(( ${H[4]:-1} > 1 )) && LN="s ${H[3]}-$(( H[3] + H[4] - 1 ))"
+				SHA=""
+				(( N )) && SHA=$(git log --no-ext-diff --no-color -L"$A,$(( A < N ? A + 1 : N )):$FILE" --format=%x01%H ${BASE:+$BASE..}"$NEW" 2>/dev/null | \
+					LC_ALL=C awk 'index($0, "\001") == 1 { print substr($0, 2); exit }')
+				_DISSOLVED_SOURCE "$SHA" "$FILE: the fold's line$LN, missing"
+				continue
+			fi
+			# "<commit> <line>" a line each, `-` one older than the target, an empty entry last
+			BLAMED=(${(f)"$(git blame --porcelain -L "${H[1]},+$COUNT" ${BASE:+$BASE..}"$NEW" -- "$FILE" 2>/dev/null | \
+				LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; ln = $3 }
+					$0 == "boundary" { b[sha] = 1 }
+					/^\t/ { n++; S[n] = sha; L[n] = ln }
+					END { for (i = 1; i <= n; i++) print ((S[i] in b) ? "-" : S[i]), L[i] }')"} "")
+			PREV=""
+			for RUN in "${BLAMED[@]}"; do
+				SHA=${RUN%% *} LN=${RUN#* }
+				if [ -n "$PREV" ] && [ "$SHA" = "$PREV" ] && (( LN == LAST + 1 )); then
+					LAST=$LN
+					continue
+				fi
+				if [ -n "$PREV" ]; then
+					[ "$LAST" = "$FIRST" ] || FIRST+="-$LAST"
+					_DISSOLVED_SOURCE "${PREV:#-}" "$FILE:$FIRST"
+				fi
+				PREV=$SHA FIRST=$LN LAST=$LN
+			done
+		done
+	done
+	# A resume's own resolutions made every range – the landing notes it
+	(( ! LATER )) && [[ -n "$6" ]] && return 0
+	local WHAT="Part of the fold"
+	[ "$(git rev-parse "$NEW^{tree}" 2>/dev/null)" = "$(git rev-parse "$3^{tree}" 2>/dev/null)" ] && WHAT="The fold"
+	if (( LATER )); then
+		PRINT_ERR "$WHAT dissolved against a later commit's content, at $(_SOME_PATHS -q "${FILES[@]}") – nothing was applied"
+	else
+		PRINT_ERR "The rebuilt tip differs from the fold applied to the tip, at $(_SOME_PATHS -q "${FILES[@]}") – nothing was applied"
+	fi
+	(( ${#OUT} )) && printf '%s\n' "${OUT[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}  /;s/\$/${_OFF}/" >&2
+	(( MORE )) && print -r -- "${_RED}  … and $MORE more${_OFF}" >&2
+	# Another session's landing is never the caller's to fold into – its copy brought up to date
+	# where it predates that landing, or the change committed apart under `--base` where it's meant
+	OWN_AT=("${(@)AT_ALL:#${(~j:|:)${(@k)PEER_AT}}}")
+	(( ${#PEER_AT} )) || OWN_AT=("${AT_ALL[@]}")
+	# One whose whole change that part takes back is dropped, as a fold into it would leave it empty
+	if (( ${#OWN_AT} == 1 )) && _FOLD_EMPTIES "${OWN_AT[1]}" "$3" "$2"; then
+		_PRINT_DISSOLVED_WAYS drop "${OWN_AT[1]}" "$TGT" ${(f)PATHS_OF[${OWN_AT[1]}]}
+	elif (( ${#OWN_AT} == 1 )); then
+		_PRINT_DISSOLVED_WAYS fold "${OWN_AT[1]}" "$TGT" ${(f)PATHS_OF[${OWN_AT[1]}]}
+	elif (( ${#OWN_AT} )); then
+		_PRINT_DISSOLVED_WAYS fold "" "$TGT"
+	fi
+	# Lines no later commit wrote back – a target's own, say – go at the tip
+	(( ${#AT_ALL} )) || _PRINT_DISSOLVED_WAYS tip "" "$TGT" "${FILES[@]}"
+	# Where the checkout's record tells no stale copy from a removal meant, both are named
+	for P in "${AT_ALL[@]}"; do
+		(( ${+PEER_AT[$P]} )) || continue
+		_COPY_PREDATES "${PEER_AT[$P]}" ${(f)PATHS_OF[$P]}
+		case $? in
+			0) _PRINT_DISSOLVED_WAYS stale "$P" "$TGT" ${(f)PATHS_OF[$P]} ;;
+			1) _PRINT_DISSOLVED_WAYS meant "$P" "$TGT" ${(f)PATHS_OF[$P]} ;;
+			*)
+				_PRINT_DISSOLVED_WAYS stale "$P" "$TGT" ${(f)PATHS_OF[$P]}
+				_PRINT_DISSOLVED_WAYS meant "$P" "$TGT" ${(f)PATHS_OF[$P]}
+				;;
+		esac
+	done
+	# The rest taking back its target's whole change, a fold into it would leave it empty
+	[ -n "$_EMPTIED_TARGET" ] && ECHO_E "\e[0;31m  The rest takes back the whole of ${TGT:0:7} ($(_LIT "$(git log -1 --format=%s "$TGT" 2>/dev/null)")), so a fold into it would leave it empty – drop it instead, 'git edit -d ${TGT:0:7}'.\e[0m" >&2
+	if [ -n "$6" ]; then
+		_CLEANUP_HOOK=""
+		PRINT_TEXT "Cancel with %s first, which leaves your staging as it is." 33 "git edit --abort"
+		_PAUSE_EXIT 1 retry
+	fi
+	local SRC=$(_FOLD_SOURCE)
+	ECHO_E "\e[0;31m  ${(U)SRC[1]}${SRC[2,-1]} untouched.\e[0m" >&2
+	_RERERE_FORGET_RUN=1
+	exit 1
+}
+
+# Names one range of `_REFUSE_DISSOLVED` beside the branch's commit that wrote it at the tip
+# – none older than the target – counting a later commit's clean replay, and in `PEER_AT` one
+# another session landed, in the caller's locals – a replay its merge doesn't make was resolved
+_DISSOLVED_SOURCE () {
+	# Args: <replay commit or empty> <range>
+	local SHA=$1 C RES=""
+	if [ -n "$SHA" ] && (( ${RANK[$SHA]:-0} > 1 )); then
+		C=${BRANCH_OF[${KEY_OF[$SHA]}]:-$SHA}
+		if (( ! ${+CLEAN_OF[$SHA]} )); then
+			CLEAN_OF[$SHA]=1
+			[ "$C" = "$SHA" ] || _REPLAY_CLEAN "$SHA" "$C" || CLEAN_OF[$SHA]=""
+		fi
+		if [ -z "${CLEAN_OF[$SHA]}" ] || (( ${+RESOLVED_AT[${TREE_OF[$SHA]}]} )); then
+			RES=1
+		else
+			_DISSOLVED_PEER "${KEY_OF[$SHA]}" && PEER_AT[$C]=${PEER_KEYS[${KEY_OF[$SHA]}]} RES=landing
+			LATER+=1
+			[ -n "$AT" ] || AT=$C
+			(( ${AT_ALL[(Ie)$C]} )) || AT_ALL+=("$C")
+			[[ $'\n'${PATHS_OF[$C]}$'\n' == *$'\n'"${FILE}"$'\n'* ]] || PATHS_OF[$C]+=${PATHS_OF[$C]:+$'\n'}$FILE
+		fi
+	fi
+	if (( SHOWN >= 8 )); then
+		MORE+=1
+	elif [ -z "$SHA" ] || (( ${RANK[$SHA]:-0} == 0 )); then
+		OUT+=("$2 – older than ${TGT:0:7}, the fold's target")
+		SHOWN+=1
+	elif (( RANK[$SHA] == 1 )); then
+		OUT+=("$2 – ${TGT:0:7} ($(git log -1 --format=%s "$TGT" 2>/dev/null)), the fold's target")
+		SHOWN+=1
+	else
+		OUT+=("$2 – ${C:0:7} ($(git log -1 --format=%s "$C" 2>/dev/null))${${RES:#landing}:+, resolved at its stop}${${(M)RES:#landing}:+, another session's landing}")
+		SHOWN+=1
+	fi
+}
+
+# Tells whether the commit keyed <key> is another caller's `--commit` landing of the last 7 days
+# on `REF`, in the caller's locals – its `PEER_KEYS` entry the landing's "<old tip> <new tip>"
+_DISSOLVED_PEER () {
+	# Args: <"<author>\x01<email>\x01<raw date>\x01<subject>">
+	local JF LINE ACTOR
+	local -a J ADDED REPLACED
+	if [ -z "$PEERS_READ" ]; then
+		PEERS_READ=1
+		JF=$(_JOURNAL_FILE_PATH)
+		local -i NOW=$(date +%s)
+		[ -n "$JF" ] && [ -s "$JF" ] && for LINE in "${(@f)$(<"$JF")}"; do
+			J=(${=${LINE%%$'\t'*}})
+			[[ "${J[1]}" == <1-9999999999> ]] && (( J[1] >= NOW - 604800 )) && [ "${J[2]}" = "$REF" ] && [ "${J[5]}" = commit ] || continue
+			ACTOR=""
+			[[ "$LINE" == *$'\t'* ]] && ACTOR=${LINE##*$'\t'}
+			[ "$ACTOR" = "$_ACTOR_ID" ] && continue
+			# What it added, bar the commits a placement rebuilt above it
+			ADDED=(${(f)"$(git log --date=raw --format='%an%x01%ae%x01%ad%x01%s' "${J[4]}" --not "${J[3]}" 2>/dev/null)"})
+			REPLACED=(${(f)"$(git log --date=raw --format='%an%x01%ae%x01%ad%x01%s' "${J[3]}" --not "${J[4]}" 2>/dev/null)"})
+			for LINE in "${(@)ADDED:|REPLACED}"; do PEER_KEYS[$LINE]="${J[3]} ${J[4]}"; done
+		done
+	fi
+	(( ${+PEER_KEYS[$1]} ))
+}
+
+# Tells whether the caller's copy predates a landing at every <path>, by the checkout's sync record
+# – failing with 1 where each was brought past it, its old text an edit, and with 2 where nothing
+# tells: a path from outside the checkout (`--put`, `--tree`), or no mark covering the landing
+_COPY_PREDATES () {
+	# Args: <"<old tip> <new tip>"> <path>...
+	local STEP=$1 CO=${MAIN_DIR:-$STATE_MAINDIR} M="" B E
+	local -i K I STALE=0 MEANT=0
+	local -a STEP_FROM STEP_TO
+	local -A UNBROUGHT
+	shift
+	[ "${_FOLD_WORDS[1]}" != tree ] || return 2
+	if [ -n "$CO" ] && [ -n "$STEP" ]; then
+		_BROUGHT_UPTO "$CO" "$REF" "$OLD_TIP"
+		[ "${reply[1]}" = held ] || M=$REPLY
+		_UNBROUGHT_READ "$CO"
+	fi
+	for E in "$@"; do
+		(( ${_FOLD_PATHS[(Ie)$E]} )) && return 2
+		[ -n "$M" ] || return 2
+		B=$M
+		(( ${+UNBROUGHT[$E]} )) && B=${UNBROUGHT[$E]%% *}
+		[ "$B" = "$OLD_TIP" ] && MEANT+=1 && continue
+		# The landings since, newest first – one at or above the file's own base it never took in
+		_LANDING_STEPS "$REF" "$B" "$OLD_TIP"
+		K=${STEP_FROM[(ie)$B]}
+		for (( I = 1; I <= ${#STEP_FROM}; I++ )); do
+			[ "${STEP_FROM[I]} ${STEP_TO[I]}" = "$STEP" ] && break
+		done
+		(( K <= ${#STEP_FROM} && I <= ${#STEP_FROM} )) || return 2
+		if (( I <= K )); then STALE+=1; else MEANT+=1; fi
+	done
+	(( STALE && ! MEANT )) && return 0
+	(( MEANT && ! STALE )) && return 1
+	return 2
+}
+
+# Tells whether folding into <commit> what the copy in <tree> takes back of it at <tip> would
+# leave it empty – the copy holding whole each file's change reverted at the tip
+_FOLD_EMPTIES () {
+	# Args: <commit> <tip> <tree>
+	local C=$1 TIP=$2 T=$3 P M F
+	local -a FS
+	for F in 1 2 3; do FS+=("$(MKTEMP_FILE git-edit-empties)"); done
+	_TEMP_FILES+=("${FS[@]}")
+	for P in ${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$C" 2>/dev/null)"}; do
+		git cat-file blob "$TIP:$P" >| "${FS[1]}" 2>/dev/null && git cat-file blob "$C:$P" >| "${FS[2]}" 2>/dev/null && \
+			git cat-file blob "$C^:$P" >| "${FS[3]}" 2>/dev/null || return 1
+		# The tip with the commit's change reverted, then the copy merged with that
+		M=$(git merge-file -p "${FS[1]}" "${FS[2]}" "${FS[3]}" 2>/dev/null) || return 1
+		print -r -- "$M" >| "${FS[3]}" && git cat-file blob "$T:$P" >| "${FS[2]}" 2>/dev/null || return 1
+		M=$(git merge-file -p "${FS[2]}" "${FS[1]}" "${FS[3]}" 2>/dev/null) || return 1
+		[ "$M" = "$(git cat-file blob "$T:$P" 2>/dev/null)" ] || return 1
+	done
+	return 0
+}
+
+# Tells whether <replay> is <original> replayed with no resolution – each file as git's clean
+# merge of the original's change onto its parent writes it, one added or removed held alike
+_REPLAY_CLEAN () {
+	# Args: <replay> <original>
+	local R=$1 O=$2 P M OURS BASE THEIRS
+	local -aU PATHS
+	PATHS=(${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$R" 2>/dev/null)"}
+		${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$O" 2>/dev/null)"})
+	for P in "${PATHS[@]}"; do
+		if ! git cat-file -e "$O^:$P" 2>/dev/null || ! git cat-file -e "$O:$P" 2>/dev/null || ! git cat-file -e "$R^:$P" 2>/dev/null; then
+			[ "$(git rev-parse -q --verify "$R:$P" 2>/dev/null)" = "$(git rev-parse -q --verify "$O:$P" 2>/dev/null)" ] || return 1
+			continue
+		fi
+		# Files, not pipes, as git reads a file's size before its content
+		if [ -z "$OURS" ]; then
+			OURS=$(MKTEMP_FILE git-edit-replay-ours) BASE=$(MKTEMP_FILE git-edit-replay-base) THEIRS=$(MKTEMP_FILE git-edit-replay-theirs)
+			_TEMP_FILES+=("$OURS" "$BASE" "$THEIRS")
+		fi
+		git cat-file blob "$R^:$P" >| "$OURS" && git cat-file blob "$O^:$P" >| "$BASE" && git cat-file blob "$O:$P" >| "$THEIRS" || return 1
+		M=$(git merge-file -p "$OURS" "$BASE" "$THEIRS" 2>/dev/null) || return 1
+		[ "$M" = "$(git cat-file blob "$R:$P" 2>/dev/null)" ] || return 1
+	done
+	return 0
+}
+
+# Prints the ways on from a fold or squash part of which dissolved against a later <commit> that
+# writes those lines back – that part folded into it, committed at the tip, or rebuilt from the
+# tip where it was made on a copy older than that commit – and names the first in the trailer
+_PRINT_DISSOLVED_WAYS () {
+	# Args: <how> <commit, empty for several or none> <target> [<path>...] – <how> one of `fold`,
+	#       `drop`, `tip` or `squash` – `stale`, `meant` or `keep` for another session's landing,
+	#       never folded or squashed into
+	local HOW=$1 C=$2 T=$3 INTO SHA THAT AT_TIP TRAIL=""
+	shift 3
+	# The trailer names the first way on only, its error still ending as given
+	[[ "$_LAST_ERROR" == *" applied" ]] && TRAIL=1
+	if [ -n "$C" ]; then
+		INTO="${C:0:7} ($(git log -1 --format=%s "$C" 2>/dev/null))" SHA=${C:0:7} THAT=${C:0:7}
+	else
+		INTO="the commit named beside it" SHA="<sha>" THAT="that commit"
+	fi
+	AT_TIP=$(_LIT "$(_FOLD_COMMAND "" "" "$@")")
+	if [ "$HOW" = fold ]; then
+		ECHO_E "\e[0;31m  Fold that part into $(_LIT "$INTO") instead – $(_LIT "$(_FOLD_COMMAND "$SHA" "" "$@")") – only its lines, through --edits or --patch, where a path holds other changes too, those folding into ${T:0:7} apart.\e[0m" >&2
+		ECHO_E "\e[0;31m  Or commit that part at the tip ($AT_TIP), or, where your copy is older than $THAT, rebuild it from the tip ('git show HEAD:<path>') and fold again.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – fold that part into ${${C:+$SHA}:-the commit named} instead, or commit it at the tip"
+	elif [ "$HOW" = drop ]; then
+		ECHO_E "\e[0;31m  That part takes back the whole of $(_LIT "$INTO"), so a fold into it would leave it empty – drop it instead, 'git edit -d $SHA', the rest folding into ${T:0:7} apart.\e[0m" >&2
+		ECHO_E "\e[0;31m  Or commit that part at the tip ($AT_TIP), or, where your copy is older than $THAT, rebuild it from the tip ('git show HEAD:<path>') and fold again.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – drop $SHA instead, as that part takes back its whole change, or commit it at the tip"
+	elif [ "$HOW" = tip ]; then
+		ECHO_E "\e[0;31m  Commit that part at the tip instead – $AT_TIP – only its lines, through --edits or --patch, where a path holds other changes too, those folding into ${T:0:7} apart.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – commit that part at the tip instead"
+	elif [ "$HOW" = stale ]; then
+		ECHO_E "\e[0;31m  Your copy of $( (( $# )) && _LIT "$(_QUOTE_PATHS "$@")" || print -r -- '<path>') predates $(_LIT "$INTO"), another session's landing – bring it up to date with what landed ('git edit --carry=$(git rev-parse --short=7 "$C^" 2>/dev/null)', or rebuild it from the tip), then fold again.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – bring your copy up to date with $SHA, another session's landing, then fold again"
+	elif [ "$HOW" = meant ]; then
+		ECHO_E "\e[0;31m  $(_LIT "$INTO") is another session's landing, so taking its lines back is yours to mean – commit that part at the tip – $(_LIT "$(_FOLD_COMMAND "" "$OLD_TIP" "$@")") – only its lines, through --edits or --patch, where a path holds other changes too, those folding into ${T:0:7} apart.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – commit that part at the tip with --base=${OLD_TIP:0:7}, as $SHA is another session's landing"
+	elif [ "$HOW" = keep ]; then
+		if [ -n "$C" ]; then
+			ECHO_E "\e[0;31m  $(_LIT "$INTO") is another session's landing, never squashed into – keep that part at the tip as a commit of its own, where taking its lines back is meant, or, where it was made on a copy older than $THAT, make it again on the tip – the branch is as it was.\e[0m" >&2
+			[ -n "$TRAIL" ] && _LAST_ERROR+=" – keep that part at the tip, as $SHA is another session's landing"
+		else
+			ECHO_E "\e[0;31m  Keep that part at the tip as a commit of its own, or, where it was made on an older copy, make it again on the tip – the branch is as it was.\e[0m" >&2
+			[ -n "$TRAIL" ] && _LAST_ERROR+=" – keep that part at the tip"
+		fi
+	else
+		ECHO_E "\e[0;31m  Squash that part into $(_LIT "$INTO") instead – a fixup! of its own, split off with 'git edit --split' where its commit holds other changes too.\e[0m" >&2
+		ECHO_E "\e[0;31m  Or keep it at the tip as a commit of its own, or, where it was made on a copy older than $THAT, make it again on the tip – the branch is as it was.\e[0m" >&2
+		[ -n "$TRAIL" ] && _LAST_ERROR+=" – squash that part into ${${C:+$SHA}:-the commit named} instead, or keep it at the tip"
+	fi
+}
+
+# Prints the way landing a fold's dissolved part into <commit>, or else at the tip, under
+# `--base=<tip>` where given – a command run from the top for staged or whole files, else words
+# naming the flag to change and the paths to keep, as only the caller can cut inputs down to them
+_FOLD_COMMAND () {
+	# Args: <commit or empty> <base or empty> <path>...
+	local C=$1 B=$2 RUN P PATCH
+	shift 2
+	if [ -n "$C" ]; then
+		RUN="git edit --amend-into=$C"
+	else
+		RUN="git edit --commit${B:+ --base=${B:0:7}} --text <msg>"
+	fi
+	case ${_FOLD_WORDS[1]} in
+		(staged|whole)
+			_AT_TOP "${MAIN_DIR:-$STATE_MAINDIR}"
+			# Whole files are read as names, staged ones as pathspecs
+			if [ "${_FOLD_WORDS[1]}" = whole ]; then
+				print -r -- "'$REPLY$RUN${C:+ --whole} -- $( (( $# )) && _SHQ "$@" || print -r -- '<path>')'"
+			elif [ -n "$C" ]; then
+				print -r -- "'$REPLY$RUN -- $( (( $# )) && _QUOTE_PATHS "$@" || print -r -- '<path>')'"
+			else
+				# Staging commits at the tip as the patch it makes, as `--commit` never reads the index
+				# – plumbing, which no textconv, external diff or prefix setting reshapes
+				PATCH='"$(git rev-parse --git-path git-edit-part.patch)"'
+				print -r -- "'${REPLY}git diff-index --cached -p --binary HEAD -- $( (( $# )) && _QUOTE_PATHS "$@" || print -r -- '<path>') > $PATCH && $RUN --patch=$PATCH'"
+			fi ;;
+		(*)
+			# Inputs, a tree, or an older build's pause, which saved no form
+			P=$( (( $# )) && _SOME_PATHS -q "$@" || print -r -- 'the paths named beside that commit')
+			if [ -n "$C" ]; then
+				print -r -- "the fold again with --amend-into=$C in place of its target, its inputs cut to $P"
+			else
+				print -r -- "the fold again as ${RUN#git edit } in place of --amend-into, its inputs cut to $P"
+			fi ;;
+	esac
 }
 
 # Emits the trailer of a squash its tip refused, its replay kept in <worktree>
@@ -14009,6 +14410,20 @@ _FOLD_SOURCE () {
 	fi
 }
 
+# Notes a fold's input form – into `_FOLD_WORDS` its kind (staged, whole, inputs, tree) –
+# and into `_FOLD_PATHS` each path a `--put` brought from outside
+_FOLD_FORM () {
+	_FOLD_WORDS=() _FOLD_PATHS=()
+	if (( ${#OPT_TREE} )); then
+		_FOLD_WORDS=(tree)
+	elif ! _INPUTS_GIVEN; then
+		_FOLD_WORDS=(${${OPT_WHOLE:+whole}:-staged})
+	else
+		_FOLD_WORDS=(inputs)
+		_FOLD_PATHS=("${_LANDED_PUTS[@]}")
+	fi
+}
+
 # Refuses a fold whose tree was composed on a tip the branch has moved past
 # – it would take back what landed since – named as the caller gave it, whole files or a `--tree`
 _TREE_MOVED () {
@@ -14278,6 +14693,7 @@ GIT_AMEND_INTO () {
 	local TARGET_FULL=$(git rev-parse "$TARGET")
 	_GUARD_UNPUSHED "$TARGET_FULL"
 	_GUARD_NO_MERGE_SPAN "$TARGET_FULL"
+	_FOLD_FORM
 
 	local REF="refs/heads/$ORIG_BRANCH"
 	local ORIG_HEAD=$(git rev-parse HEAD)
@@ -14531,6 +14947,8 @@ SEQEOF
 	_RERERE_SCOPE_BEGIN
 	_REBASE_FIRST_RUN "$REBASE_CMD"
 	local RC=$?
+	local _EMPTIED_TARGET=""
+	(( RC == 2 )) && _REFUSE_EMPTIED_TARGET "$WT" "$FIXUP_COMMIT" "${AMEND_OLD_SHA:-$TARGET_FULL}" "$STAGED_TREE" && RC=$REPLY
 	# A stop of a fold replacing or adding lines resolves itself where each conflicted file holds every
 	# old text, and a line beside each added one, once in the commit the stop builds – its own content
 	# plus the fold's change – the replay going on, until one doesn't, which pauses as before
@@ -14576,6 +14994,8 @@ SEQEOF
 			"files_q=$(_STATE_LIST "${STAGED_PATHS[@]}")" \
 			"pathspecs_q=$(_STATE_LIST "${AMEND_PATHSPECS[@]}")" \
 			"tree=$AMEND_TREE" \
+			"fold_words=$(_STATE_LIST "${_FOLD_WORDS[@]}")" \
+			"fold_paths=$(_STATE_LIST "${_FOLD_PATHS[@]}")" \
 			"anchored=$_ANCHORED"
 		# Don't auto-cleanup the worktree – it holds the in-progress rebase
 		_CLEANUP_HOOK=""
@@ -14590,15 +15010,18 @@ SEQEOF
 
 	local NEW_HEAD=$(git rev-parse HEAD)
 
-	# A tip tree identical to the pre-op tip means nothing folded – the target already carried
-	# every staged hunk, a staged revert of a later change say, so the fixup dissolved and
-	# each pick replayed itself, and landing it would report a fold that never happened
+	# The fold's correct tip is knowable up front, the pre-op tip plus the staged
+	# changes – one short of it, a later pick writing back lines the fixup took out,
+	# would land less than was asked and the checkout's sync would write them back too
 	if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$ORIG_HEAD^{tree}")" ]; then
+		# Nothing folded at all – an empty fold the inputs' own checks let through refused as before
+		_REFUSE_DISSOLVED "$NEW_HEAD" "$STAGED_TREE" "$ORIG_HEAD" "${AMEND_OLD_SHA:-$TARGET_FULL}" "$REF"
 		PRINT_ERR "The fold left history unchanged – ${TARGET_FULL:0:7} already carries that content"
 		PRINT_TEXT "Nothing was applied; %s untouched." 33 "$(_FOLD_SOURCE)"
 		exit 1
 	fi
 	_REFUSE_ANCHORED_TIP "$NEW_HEAD" "$STAGED_TREE"
+	_REFUSE_DISSOLVED "$NEW_HEAD" "$STAGED_TREE" "$ORIG_HEAD" "${AMEND_OLD_SHA:-$TARGET_FULL}" "$REF"
 
 	# Verification gate – the fold is built but not applied, so a failure
 	# pauses with everything in place and the resolution work survives
@@ -14627,6 +15050,8 @@ SEQEOF
 			"files_q=$(_STATE_LIST "${STAGED_PATHS[@]}")" \
 			"pathspecs_q=$(_STATE_LIST "${AMEND_PATHSPECS[@]}")" \
 			"tree=$AMEND_TREE" \
+			"fold_words=$(_STATE_LIST "${_FOLD_WORDS[@]}")" \
+			"fold_paths=$(_STATE_LIST "${_FOLD_PATHS[@]}")" \
 			"anchored=$_ANCHORED"
 		_CLEANUP_HOOK=""
 		EMIT_GATE_PAUSED "$WT" "$NEW_HEAD"
@@ -17864,15 +18289,10 @@ _PRINT_AMENDED_SUMMARY () {
 	# its predecessor's content leaves that commit empty and the rebase drops it,
 	# which a clean diffstat and an `ok` trailer would otherwise wave through
 	[ -n "$6" ] && _PRINT_DROPPED_COMMITS "$6" "$1"
-	# The fold's correct tip is knowable up front, the pre-op tip plus the staged changes,
-	# so a tip that differs means content beyond the fold moved – a staged hunk dissolved
-	# against a later commit's content, or a conflict resolution deliberately diverged
-	if [ -n "$7" ] && [ "$(git rev-parse "$1^{tree}" 2>/dev/null)" != "$7" ]; then
-		if [ -n "$8" ]; then
-			PRINT_TEXT "Note: tip tree differs from the staged result – a resolution changed content beyond the fold (compare: %s)" 33 "git diff ${7:0:12} ${1:0:12}"
-		else
-			PRINT_TEXT "Note: tip tree differs from the staged result – part of the fold dissolved against a later commit's content (compare: %s)" 33 "git diff ${7:0:12} ${1:0:12}"
-		fi
+	# The fold's correct tip is knowable up front, the pre-op tip plus the staged changes – one
+	# a part of the fold dissolved from never lands, so a tip that differs is a resolution's
+	if [ -n "$7" ] && [ -n "$8" ] && [ "$(git rev-parse "$1^{tree}" 2>/dev/null)" != "$7" ]; then
+		PRINT_TEXT "Note: tip tree differs from the staged result – a resolution changed content beyond the fold (compare: %s)" 33 "git diff ${7:0:12} ${1:0:12}"
 	fi
 
 	# Names the commit that received the fold below every block that grows with the operation,
@@ -21967,6 +22387,8 @@ _LOAD_STATE () {
 			files)           STATE_FILES=${VAL:+$(_STATE_LIST "${(@ps:\t:)VAL}")} ;;
 			whole)           WHOLE_PATHS=("${(@Q)${(z)VAL}}") ;;
 			whole_idx)       WHOLE_IDX=("${(@Q)${(z)VAL}}") ;;
+			fold_words)      _FOLD_WORDS=("${(@Q)${(z)VAL}}") ;;
+			fold_paths)      _FOLD_PATHS=("${(@Q)${(z)VAL}}") ;;
 			foreign)         _FOREIGN_TIPS=("${(@Q)${(z)VAL}}") _FOREIGN_READ=1 ;;
 			pathspecs_q)     STATE_PATHSPECS=$VAL ;;
 			pathspecs)       STATE_PATHSPECS=${VAL:+$(_STATE_LIST "${(@ps:\t:)VAL}")} ;;
@@ -24418,13 +24840,20 @@ _CONTINUE_AMEND_INTO () {
 	# then holds the tree it held, where a fold a later commit overrides changes the target's
 	local SPAN_FROM=${STATE_REBASEBASE:#--root}
 	if [ "$(git log --format=%T ${SPAN_FROM:+"$SPAN_FROM.."}"$NEW_HEAD" 2>/dev/null)" = "$(git log --format=%T ${SPAN_FROM:+"$SPAN_FROM.."}"$STATE_ORIG_HEAD" 2>/dev/null)" ]; then
+		# Its target's own stop resolved otherwise, the fold dissolved – refused as such
+		local TARGET_TREE=$(git rev-parse -q --verify "$(git rev-list --reverse ${SPAN_FROM:+"$SPAN_FROM.."}"$NEW_HEAD" 2>/dev/null | head -1)^{tree}" 2>/dev/null)
+		[[ -n "$TARGET_TREE" && " $STATE_RESOLVED " == *" $TARGET_TREE "* ]] || \
+			_REFUSE_DISSOLVED "$NEW_HEAD" "$STATE_STAGEDTREE" "$STATE_ORIG_HEAD" "$STATE_TARGET" "$STATE_BRANCH" resume
 		_CLEANUP_HOOK=""
 		PRINT_ERR "The fold left history unchanged – ${STATE_TARGET:0:7} already carries that content, so nothing was applied"
 		PRINT_TEXT "Cancel with %s, which leaves your staging as it is, then fold again resolving to your side." 33 "git edit --abort"
 		_PAUSE_EXIT 1 retry
 	fi
 	# Bar a result the branch holds already, as below
-	[ "$(git rev-parse -q --verify "$STATE_BRANCH" 2>/dev/null)" = "$NEW_HEAD" ] || _REFUSE_ANCHORED_TIP "$NEW_HEAD" "$STATE_STAGEDTREE" resume
+	if [ "$(git rev-parse -q --verify "$STATE_BRANCH" 2>/dev/null)" != "$NEW_HEAD" ]; then
+		_REFUSE_ANCHORED_TIP "$NEW_HEAD" "$STATE_STAGEDTREE" resume
+		_REFUSE_DISSOLVED "$NEW_HEAD" "$STATE_STAGEDTREE" "$STATE_ORIG_HEAD" "$STATE_TARGET" "$STATE_BRANCH" resume
+	fi
 
 	local VERIFY_PRIMARY=""
 	if [ "$STATE_REBASEBASE" = "--root" ]; then

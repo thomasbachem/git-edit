@@ -114,7 +114,7 @@ _ST_RUN --abort
 git checkout -q -- f
 
 # A tip the fold applied to the tip doesn't make – a staged revert of a later commit dissolving
-# against it – refuses where lines were placed, landing with its note where only replaced
+# against it – refuses where lines were placed, and as a dissolve where only replaced
 
 # Commits `f` and `g`, each changed later, staging <f> and `g`'s revert – sets `AI_T`, `AI_O`
 _AI_DISSOLVE () {
@@ -137,8 +137,11 @@ _ST_OUT_HAS "forgetting what rerere recorded of it" "Forgot 2 resolution(s) rere
 git restore --staged f g && git checkout -q -- f g
 _AI_DISSOLVE ai-tip-replaced "$(print -l ONE two)"
 _ST_RUN --amend-into="$AI_T" -- f g
-_ST_EQ "one only replacing lands as before" "$RC:$(git show HEAD~2:f | tr '\n' ' ')" "0:ONE two0 "
-_ST_OUT_HAS "with its note" "Note: tip tree differs from the staged result"
+_ST_EQ "one only replacing refuses as a dissolve, nothing applied" \
+	"$RC:$(git rev-parse HEAD):$(git diff --cached --name-only | tr '\n' ' ')" "1:${AI_O}:f g "
+_ST_OUT_HAS "naming the commit writing the revert's line back" "^  g:1 – ${AI_O:0:7} (AI7 sets v)$"
+_ST_OUT_LACKS "not as a placement" "where its own resolutions placed lines"
+git restore --staged f g && git checkout -q -- f g
 # A resume refuses too, its first run's placement kept in the pause, which stays
 # for the cancel – its stops past them a copy of a replaced line, resolved by hand
 _ST_PZ_NEW ai-tip-resume

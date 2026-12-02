@@ -91,21 +91,27 @@ _ST_EQ "the file taken whole refuses" "$RC:$(git rev-parse HEAD)" "1:$GL_T"
 _ST_OUT_HAS "naming the record's merge" "git cat-file --filters ${GL_B:0:12}:f.txt > \"\$T/base\" && git cat-file --filters ${GL_T:0:12}:f.txt > \"\$T/landed\" && git merge-file -- f.txt"
 _ST_OUT_LACKS "never the carry, which conflicts as the sync did" 'git edit --carry='
 
-# V2-5: a fold below a peer's landing lands, the replay keeping it, one above refuses
+# V2-5: A fold below a peer's landing its copy predates – one whose sync couldn't run –
+# refuses as dissolving there, naming the copy's update, one above as taking the landing back
 for GL_X in below above; do
 	_ST_PZ_NEW gl5-$GL_X
 	print -l 1 2 3 4 5 6 7 8 > f.txt && print g > g.txt && git add -A && git commit -qm "GL5 base"
 	[ $GL_X = below ] && { GIT_EDIT_ACTOR=gl-b _ST_RUN --commit --text "GL5 B own" --edits '{"f.txt": [["7\n", "7B\n"]]}'; GL_B=$(git rev-parse HEAD); }
-	GIT_EDIT_ACTOR=gl-a _ST_RUN --commit --text "GL5 A line 2" --edits '{"f.txt": [["2\n", "2A\n"]]}'
+	GIT_EDIT_ACTOR=gl-a ${${GL_X:#above}:+_ST_UNSYNCED} _ST_RUN --commit --text "GL5 A line 2" --edits '{"f.txt": [["2\n", "2A\n"]]}'
 	[ $GL_X = above ] && { GIT_EDIT_ACTOR=gl-b _ST_RUN --commit --text "GL5 B own" --edits '{"f.txt": [["7\n", "7B\n"]]}'; GL_B=$(git rev-parse HEAD); }
 	GL_T=$(git rev-parse HEAD)
 	print -l 1 2 3 4 5 6B 7B 8 > f.txt && git add f.txt
 	GIT_EDIT_ACTOR=gl-b _ST_RUN --amend-into="$GL_B"
 	if [ $GL_X = below ]; then
-		_ST_EQ "a staged fold into a commit below a peer's landing lands, keeping it" "$RC:$(git show HEAD:f.txt | tr '\n' ' ')" "0:1 2A 3 4 5 6B 7B 8 "
-		GL_B=$(git rev-parse HEAD~1)
+		_ST_EQ "a staged fold into a commit below a peer's landing refuses, branch, staging and checkout untouched" \
+			"$RC:$(git rev-parse HEAD):$(git diff --cached --name-only):$(tr '\n' ' ' < f.txt)" "1:${GL_T}:f.txt:1 2 3 4 5 6B 7B 8 "
+		_ST_OUT_HAS "naming the landing its copy predates and the update" \
+			"^  Your copy of f.txt predates ${GL_T:0:7} (GL5 A line 2), another session's landing – bring it up to date with what landed ('git edit --carry=$(git rev-parse --short=7 HEAD~1)', or rebuild it from the tip), then fold again.$"
+		_ST_OUT_LACKS "never a fold into the landing" "--amend-into=${GL_T:0:7}"
+		git restore --staged f.txt && git checkout -q -- f.txt
 		GIT_EDIT_ACTOR=gl-b _ST_RUN --amend-into="$GL_B" --edits '{"f.txt": [["2A\n", "2\n"], ["5\n", "5B\n"]]}'
-		_ST_EQ "as do a fold's edits cut from a stale file" "$RC:$(git show HEAD:f.txt | tr '\n' ' ')" "0:1 2A 3 4 5B 6B 7B 8 "
+		_ST_EQ "as do a fold's edits cut from a stale file" "$RC:$(git rev-parse HEAD):$(tr '\n' ' ' < f.txt)" "1:${GL_T}:1 2A 3 4 5 6 7B 8 "
+		_ST_OUT_HAS "naming the update alike" "^  Your copy of f.txt predates ${GL_T:0:7} (GL5 A line 2), another session's landing"
 	else
 		_ST_EQ "one into a commit above it refuses" "$RC:$(git rev-parse HEAD)" "1:$GL_T"
 		_ST_OUT_HAS "naming the landing" "gl-a's commit run"

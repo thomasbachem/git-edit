@@ -259,18 +259,19 @@ _W182_PUT_BACK
 _ST_EQ "and that command, run as printed, lands" "$RC:$(git log -1 --format=%s HEAD)" "0:PW11 above"
 _ST_CHECK "putting the body back under the edit's subject, byte for byte" cmp -s <(_W182_MSG HEAD~1) "$TMP/pw11-want"
 
-# The documented grep keeps a fold's note that the tip tree came out other than staged
+# The documented grep keeps a fold's note that a resolution made the tip tree other than staged
 PW_MAN="${SELF:h}/man/man1/git-edit.1"
 [ -f "$PW_MAN" ] || PW_MAN="${SELF:h}/../share/man/man1/git-edit.1"
 PW_RE=$(sed -n "s/.*grep -E[^']*'\(\^[^']*\)'.*/\1/p" "$PW_MAN" | head -1 | sed 's/\\ / /g')
 _ST_PZ_NEW pw10
 _ST_PZ_C fa.txt a1 "PW10 base"
-print -r -- x1 > fb.txt && git add fb.txt && git commit -qm "PW10 x1"
 PW_C=$(git rev-parse HEAD)
-print -r -- x2 > fb.txt && git commit -qam "PW10 advance"
-print -r -- a2 > fa.txt && print -r -- x1 > fb.txt && git add fa.txt fb.txt
+print -r -- a2 > fa.txt && git commit -qam "PW10 advance"
+print -r -- a3 > fa.txt && git add fa.txt
 _ST_RUN --amend-into="$PW_C"
-_ST_OUT_HAS "a fold part of which dissolved lands with a note" '^Note: tip tree differs from the staged result'
+_ST_RESOLVE "$(_ST_PZ_WT)" fa.txt a3 && _ST_RUN --continue
+_ST_RESOLVE "$(_ST_PZ_WT)" fa.txt a4 && _ST_RUN --continue
+_ST_OUT_HAS "a fold a resolution took past what was staged lands with a note" '^Note: tip tree differs from the staged result – a resolution changed content'
 _ST_EQ "which the man page's grep keeps, beside the trailer" \
 	"$(LC_ALL=C grep -E -e "${PW_RE:-^$}" <<<"$OUT" | grep -c -e '^Note: tip tree differs' -e '^git-edit: ok')" "2"
 PW_RD="${SELF:h}/README.md"
