@@ -22795,9 +22795,16 @@ _VERIFY_SAVE_LOG () {
 	local LF
 	REPLY=""
 	LF=$(_VERIFY_LOG_PATH) || return 0
+	# A mode with no pause gets a file of its own, as a parallel run's failure would overwrite
+	# the shared one before its caller reads it – those older than a week cleared as it goes
+	# – named apart from the state's own files, so none reads as a pause's left behind
+	if [ "$_VERIFY_NO_RESUME" = true ]; then
+		LF=${LF:h}/git-edit-verify
+		rm -f -- "$LF".*(N.m+7)
+		LF=$(mktemp "$LF.XXXXXX" 2>/dev/null) || return 0
 	# A parallel run's pause owns the sidecar too – this run's record is the tail printed above,
 	# the whole kept for a pause it may take once that one clears
-	if [ -z "$_STATE_OWNED" ] && _STATE_EXISTS; then
+	elif [ -z "$_STATE_OWNED" ] && _STATE_EXISTS; then
 		_VERIFY_LOG_HELD=("$@")
 		return 0
 	fi

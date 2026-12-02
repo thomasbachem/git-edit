@@ -3527,7 +3527,7 @@ directory for the top, which no listing proves, and a
 .B .git
 file in a subdirectory would have every tracked file read as deleted.
 .SH FILES
-All four sit in the repository's common git directory, so every worktree
+All five sit in the repository's common git directory, so every worktree
 shares them.
 .TP
 .I <git dir>/git\-edit\-state
@@ -3570,6 +3570,11 @@ and its duration \(em the pause itself prints only the last 15 lines, and the
 trailer names this path for a driver reading through a
 .BR "| tail -N" .
 It lives as long as the pause.
+.TP
+.I <git dir>/git\-edit\-verify.<suffix>
+The same for a failing check with no pause to offer, one file per run so
+parallel runs' failures never share one \(em the refusal names it. Each such
+run clears those older than a week.
 .TP
 .I <git dir>/git\-edit\-journal
 One line per completed ref move (\fB<epoch> <ref> <old> <new> <label>\fR,
