@@ -3107,8 +3107,9 @@ _FOLLOW_PATS_READ () {
 	done
 }
 
-# Commits a fold's `--text` reworded ahead of its replay, to the reword – the run's own record of
-# the change to their subject, which its rebase then rebuilds past any pair kept
+# Commits a fold's `--text` reworded ahead of its replay, to the reword,
+# and a squash's target to what the squash made of it – the run's own record
+# of the change to their subject, which its rebase then rebuilds past any pair kept
 typeset -gA _RUN_PREMAP
 _RUN_PREMAP=()
 
@@ -3198,6 +3199,17 @@ typeset -ga _JOIN_TAGS _MOVE_EXTRA _JOINED
 typeset -g _AT_TAG=""
 _JOIN_TAGS=() _MOVE_EXTRA=() _JOINED=()
 
+# Prints the type of the object <tag ref> holds and, for an annotated tag, of the one it tags
+# – off the tag object's own `type` line, as git 2.55's `%(*objecttype)` peels a tag of a tag
+_TAG_TYPES () {
+	# Args: <tag ref>
+	local T
+	T=$(git cat-file -t "$1" 2>/dev/null) || return 0
+	print -rn -- "$T"
+	[ "$T" = tag ] && print -rn -- " $(git cat-file tag "$1" 2>/dev/null | LC_ALL=C awk '/^type / { print $2; exit } /^$/ { exit }')"
+	print
+}
+
 # Takes `--at=<cut>` as `--after` the commit tag <cut> marks, into `_AT_TAG`
 # – refusing a tag `edit.followTag` names not, or one off the branch
 _RESOLVE_AT () {
@@ -3221,7 +3233,7 @@ _RESOLVE_AT () {
 		exit 1
 	fi
 	# One it couldn't move refuses here, as landing without it would hold back what it placed
-	T=(${=$(git for-each-ref --format='%(objecttype) %(*objecttype)' "$R" 2>/dev/null)})
+	T=($(_TAG_TYPES "$R"))
 	if [ "${T[1]}" = tag ] && { [ "${T[2]}" != commit ] || [ -n "$(git for-each-ref --format='%(contents:signature)' "$R" 2>/dev/null)" ]; }; then
 		PRINT_ERR "--at=$V is signed or tags a tag, which a run can't move without losing what it holds – nothing was done"
 		exit 1
@@ -3461,7 +3473,7 @@ _CUT_AT () {
 _RETAG_VALUE () {
 	# Args: <tag ref> <value> <commit>
 	local -a T
-	T=(${=$(git for-each-ref --format='%(objecttype) %(*objecttype)' "$1" 2>/dev/null)})
+	T=($(_TAG_TYPES "$1"))
 	REPLY=$3
 	if [ "${T[1]}" = tag ]; then
 		if [ "${T[2]}" != commit ]; then
@@ -3655,8 +3667,13 @@ _PRINT_REF_MOVE () {
 	local MAIN_LINE="" MAIN_WHY="the default branch" BESIDE=""
 	local -A HELD_TAGS
 	if [ -z "$ADVANCED" ]; then
-		MAIN_LINE=$(_DEFAULT_BRANCH) || MAIN_WHY="the main worktree's branch" MAIN_LINE=$(git worktree list --porcelain 2>/dev/null | \
-			LC_ALL=C awk '/^$/ { exit } sub(/^branch refs\/heads\//, "") { print; exit }')
+		MAIN_LINE=$(_DEFAULT_BRANCH) || {
+			MAIN_WHY="the main worktree's branch" MAIN_LINE=$(git worktree list --porcelain 2>/dev/null | \
+				LC_ALL=C awk '/^$/ { exit } sub(/^branch refs\/heads\//, "") { print; exit }')
+			# Standing in only where the old tip holds its tip, the rewritten branch made from it – one
+			# holding the old tip or parted from it may be built on the rewritten one, the main line then
+			[ -n "$MAIN_LINE" ] && ! _IS_ANCESTOR "refs/heads/$MAIN_LINE" "$2" && MAIN_LINE=""
+		}
 		[ -n "$MAIN_LINE" ] && [ "refs/heads/$MAIN_LINE" != "$1" ] && BESIDE=1
 	fi
 	if [ -n "$ORPHANED_TAGS" ] && [ -n "$BESIDE" ]; then
@@ -11237,12 +11254,13 @@ _LAND_REBASE () {
 	elif [ -n "$AUTO" ]; then
 		for T in ${=_SQUASH_GROUPS}; do
 			INTO=${_SQUASHED_AT[${T#*:}]}
-			[ -n "$INTO" ] && _IS_ANCESTOR "$INTO" "$NEW" && _RUN_FATES[${T%%:*}]="squashed $INTO"
+			[ -n "$INTO" ] && _IS_ANCESTOR "$INTO" "$NEW" && _RUN_FATES[${T%%:*}]="squashed $INTO" _RUN_PREMAP[${T#*:}]=$INTO
 		done
 	elif [ "$ACT" = squash ] && [ -n "$TGT" ]; then
 		INTO=$(_SQUASHED_INTO "$OLD" "$NEW" "$TGT" "${NAMED[@]}")
 		if _IS_ANCESTOR "$INTO" "$NEW"; then
 			for T in "${NAMED[@]}"; do [ "$T" = "$TGT" ] || _RUN_FATES[$T]="squashed $INTO"; done
+			_RUN_PREMAP[$TGT]=$INTO
 		fi
 	fi
 	# One the rebase dropped as emptied is gone as surely as one named
