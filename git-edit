@@ -13476,6 +13476,29 @@ _MERGE_DOUBLES_LANDING () {
 					}
 					return 0
 				}
+				# Tells whether the merge set the <k> lines it added at any of its lines <lo> to <hi> a line
+				# or two from a copy of them, <ours> holding them as often as <after> – both sides adding
+				# one block a step apart, the same edit, two lines of it not blank and one new to the file
+				function beside(lo, hi, k,   j, t, i, nb, nw, n, B) {
+					for (j = lo; j <= hi; j++) {
+						split("", B); nb = nw = 0
+						for (i = 1; i <= k; i++) {
+							B[1, i] = m[j + i - 1]
+							if (m[j + i - 1] ~ /^[ \t\r]*$/) continue
+							nb++
+							if (!(m[j + i - 1] in before)) nw++
+						}
+						if (nb < 2 || !nw) continue
+						# Off by a gap – one right beside is the stale copy `short` reads
+						for (t = j - k - 2; t <= j + k + 2; t++) {
+							if (t >= j - k && t <= j + k) continue
+							if (!at(m, nm, B, 1, k, t)) continue
+							n = count(a, na, B, 1, k)
+							if (n && count(o, no, B, 1, k) >= n) return 1
+						}
+					}
+					return 0
+				}
 				# <l> without its indentation and trailing blanks
 				function bare(l) {
 					sub(/^[ \t\r]+/, "", l); sub(/[ \t\r]+$/, "", l)
@@ -13561,7 +13584,7 @@ _MERGE_DOUBLES_LANDING () {
 						for (hi = Q[e]; hi + k <= nm && m[hi] == m[hi + k]; hi++);
 						v = 0
 						for (j = lo; j <= hi && !v; j++) v = inplace(j, IX[e] + j - Q[e], k)
-						if (v || far(lo, hi, k)) copy = 1; else lacks = 1
+						if (v || far(lo, hi, k) || beside(lo, hi, k)) copy = 1; else lacks = 1
 					}
 					# One block added beside the version <ours> holds of it, or apart from it, decides whatever
 					# else the merge adds – a carry would double it, and resolving it by hand brings the rest along
