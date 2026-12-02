@@ -100,6 +100,11 @@ if [ -f "$MANPAGE" ]; then
 		"$SELF" -h "$HSECT" 2>&1 | grep -qE '\\(\(|f[BIRP]|-|&|e)' && HLEFT="$HLEFT [$HSECT]"
 	done
 	_ST_EQ "no section keeps a roff escape" "$HLEFT" ""
+	# A double quote is roff's only at an argument's start – one inside a word prints, so a line pastes
+	_ST_CHECK "-h EXAMPLES keeps a value's quotes" grep -qF -- 'git edit -M --text="Better subject" abc1234' <<<"$("$SELF" -h EXAMPLES 2>&1)"
+	_ST_CHECK "-h --land keeps a quoted argument's doubled quotes" \
+		grep -qF -- '-M --text="$(git log -1 --format=%B <commit>)" <lookalike>' <<<"$("$SELF" -h --land 2>&1)"
+	_ST_CHECK "-h --commit keeps a quoted argument whole" grep -qF -- '--commit --tree=<commit> lands' <<<"$("$SELF" -h --commit 2>&1)"
 	_ST_CHECK "-h with no topic is the usage still" grep -qE '^usage: git edit' <<<"$("$SELF" -h 2>&1)"
 	# One line a flag, so a grep for one returns it whole – the full text is `-h <flag>`'s
 	_ST_EQ "-h gives each flag one line" "$("$SELF" -h 2>&1 | grep -cE '^ {39}[^ ]')" "0"
