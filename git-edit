@@ -1189,12 +1189,13 @@ _HELP_TOPICS () {
 			if (on) ARG[++n] = cur
 			return n
 		}
-		# Joins the macro arguments with <sep>, bracketing the italic ones – <it> 1 odd, 2 even, 3 all
+		# Joins the macro arguments with <sep>, bracketing the italic ones – <it> 1 odd, 2 even
+		# – one the page already brackets, as a `<why>` placeholder, kept as written
 		function joined(n, sep, it,   i, t, a) {
 			t = ""
 			for (i = 1; i <= n; i++) {
 				a = ARG[i]
-				if (it == 3 || (it == 1 && i % 2) || (it == 2 && !(i % 2))) a = "<" a ">"
+				if (((it == 1 && i % 2) || (it == 2 && !(i % 2))) && a !~ /^</) a = "<" a ">"
 				t = t (i > 1 ? sep : "") a
 			}
 			return t
@@ -1219,7 +1220,8 @@ _HELP_TOPICS () {
 		/^\.(nf|EX)( |$)/ { flush(); pre = 1; next }
 		/^\.(fi|EE)( |$)/ { pre = 0; next }
 		/^\.(B|SM|SB)( |$)/ { add(unesc(joined(margs($0), " ", 0))); next }
-		/^\.I( |$)/ { add(unesc(joined(margs($0), " ", 3))); next }
+		# Bracketed once as a whole, as `<git dir>/…` spans two arguments
+		/^\.I( |$)/ { t = joined(margs($0), " ", 0); add(unesc(t ~ /^</ ? t : "<" t ">")); next }
 		/^\.(BR|RB)( |$)/ { add(unesc(joined(margs($0), "", 0))); next }
 		/^\.(IR|IB)( |$)/ { add(unesc(joined(margs($0), "", 1))); next }
 		/^\.(RI|BI)( |$)/ { add(unesc(joined(margs($0), "", 2))); next }

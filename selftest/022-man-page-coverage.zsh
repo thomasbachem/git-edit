@@ -95,11 +95,16 @@ if [ -f "$MANPAGE" ]; then
 	_ST_CHECK "-h lockfile the key's shared entry" grep -qE '^edit\.<path>\.installCmd, edit\.<path>\.lockfile$' <<<"$("$SELF" -h lockfile 2>&1)"
 	_ST_CHECK "-h checkout the section of that title" grep -qE '^THE CHECKOUT$' <<<"$("$SELF" -h checkout 2>&1)"
 	# Every section reads as plain text, no roff escape left over
-	local HSECT HLEFT=""
+	local HSECT HOUT HLEFT="" HDOUBLED=""
 	for HSECT in ${(f)"$(LC_ALL=C sed -n 's/^\.S[HS] "*\([^"]*\)"*$/\1/p' "$MANPAGE")"}; do
-		"$SELF" -h "$HSECT" 2>&1 | grep -qE '\\(\(|f[BIRP]|-|&|e)' && HLEFT="$HLEFT [$HSECT]"
+		HOUT=$("$SELF" -h "$HSECT" 2>&1)
+		grep -qE '\\(\(|f[BIRP]|-|&|e)' <<<"$HOUT" && HLEFT="$HLEFT [$HSECT]"
+		# A placeholder the page brackets itself, as `<why>`, keeps one pair – conflict markers aside
+		grep -qE '<<[[:alnum:]]|[[:alnum:]]>>' <<<"$HOUT" && HDOUBLED="$HDOUBLED [$HSECT]"
 	done
 	_ST_EQ "no section keeps a roff escape" "$HLEFT" ""
+	_ST_EQ "nor doubles a placeholder's brackets" "$HDOUBLED" ""
+	_ST_CHECK "-h FILES names a file as the page brackets it" grep -qxF -- '<git dir>/git-edit-state' <<<"$("$SELF" -h FILES 2>&1)"
 	# A double quote is roff's only at an argument's start – one inside a word prints, so a line pastes
 	_ST_CHECK "-h EXAMPLES keeps a value's quotes" grep -qF -- 'git edit -M --text="Better subject" abc1234' <<<"$("$SELF" -h EXAMPLES 2>&1)"
 	_ST_CHECK "-h --land keeps a quoted argument's doubled quotes" \
