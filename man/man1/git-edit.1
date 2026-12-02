@@ -1982,7 +1982,9 @@ a worktree on any other commit, an amend of the result say.
 A reword,
 .B \-S
 and a squash routed to plumbing reuse every tree byte\-for\-byte and run no
-verification. An explicit
+verification, nor does
+.BR \-\-undo ,
+which moves the branch back to a tip it held. An explicit
 .B \-\-verify
 on one refuses. Every mode that can change a tree does verify, including
 .B \-\-exec

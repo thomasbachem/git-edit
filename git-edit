@@ -26385,6 +26385,11 @@ _OPEN_WORKTREE_IN_EDITOR () {
 # – in a run of its own, as every pause resumes, back in the caller's directory and environment
 _RESUME_EXEC () {
 	# Args: --continue | --abort, <the pause's identity, which the resumed run must find>
+	# A script moved away meanwhile, an upgrade's old path say, leaves the pause standing
+	if ! [ -f "$_SELF" -a -r "$_SELF" ]; then
+		PRINT_TEXT "%s is gone, so this run can't resume the pause – it stands for %s." 33 "$_SELF" "git edit $1"
+		_LEAVE_PAUSED "$_AT_PROMPT"
+	fi
 	# What the exit trap would clear – an exec skips it, and the pause keeps the rest
 	[ ${#_TEMP_FILES} -gt 0 ] && rm -f "${_TEMP_FILES[@]}" 2>/dev/null
 	[ -n "$_JOURNAL_HELD" ] && _JOURNAL_UNLOCK "$_JOURNAL_HELD"
@@ -26450,7 +26455,19 @@ _RERUN_LOST () {
 
 # Starts the re-run `_RERUN_LOST` found due, from where this run started
 _RERUN_EXEC () {
-	cd "$_START_DIR" 2>/dev/null || return 0
+	# A start directory a landing removed or a script moved away, an upgrade's old path say,
+	# starts no re-run – the trailer says so, as one from elsewhere could read another branch
+	local GONE=""
+	cd "$_START_DIR" 2>/dev/null || GONE=$_START_DIR
+	[ -n "$GONE" ] || [ -f "$_SELF" -a -r "$_SELF" ] || GONE=$_SELF
+	if [ -n "$GONE" ]; then
+		if [[ "$_LAST_ERROR" == *"run it again"* ]]; then
+			_LAST_ERROR+=" – the re-run can't start, as $GONE is gone"
+		else
+			_LAST_ERROR="${_LAST_ERROR% – nothing was applied} – nothing was applied, and the re-run can't start, as $GONE is gone, so run it again"
+		fi
+		return 0
+	fi
 	# Ignored while the exit trap runs, which would carry over into the re-run
 	trap - HUP INT TERM
 	# The checks this run passed, in a file the re-run reads and removes
@@ -28563,6 +28580,12 @@ fi
 if [ ${#OPT_VERIFY} -gt 0 -o ${#OPT_VERIFY_SPAN} -gt 0 ] && [ ${#OPT_REWORD} -gt 0 -o ${#OPT_RESQUASH} -gt 0 ]; then
 	PRINT_ERR "--verify cannot gate this mode"
 	ECHO_E "\e[0;31m  A reword or -S preserves every tree by construction.\e[0m" >&2
+	exit 1
+fi
+# Nor does an undo, which builds nothing – it moves the branch back to a tip it held
+if [ ${#OPT_VERIFY} -gt 0 -o ${#OPT_VERIFY_SPAN} -gt 0 ] && [ ${#OPT_UNDO} -gt 0 ]; then
+	PRINT_ERR "--verify cannot gate --undo – nothing was undone"
+	ECHO_E "\e[0;31m  An undo builds nothing to check: it moves the branch back to the tip it held before the run. Drop --verify, then check that tip after.\e[0m" >&2
 	exit 1
 fi
 if [ ${#OPT_VERIFY_SPAN} -gt 0 ] && [ ${#OPT_NO_VERIFY_SPAN} -gt 0 ]; then
