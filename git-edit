@@ -81,7 +81,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	EXEC_CHANGED EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED \
 	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
 	LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
-	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED \
+	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED MOVE_IN_PLACE \
 	MOVE_KIND MOVE_LAST MOVE_PART MOVE_RUN MOVE_SET MOVE_SORTED MOVE_SPAN MOVE_SPAN_NEW MOVE_SPAN_OLD MOVE_STALE MOVE_STEP \
 	MOVE_TO MSG_MAP OBJ_AT OLD ONTO_NEW_HEAD ONTO_ON_LINE ONTO_PINNED ONTO_REF ONTO_UPSTREAM OPEN_EDITOR_CMD OPEN_EDITOR_NAME OUT_LINES OZA OZB OPT_ABORT OPT_AFTER OPT_AT \
 	OPT_ALLOW_MODE_CHANGE OPT_ALLOW_NEW_PATH OPT_ALLOW_OTHER_ACTOR OPT_ALLOW_PUSHED OPT_AMEND_INTO \
@@ -3279,6 +3279,47 @@ _JOIN_PREPARE () {
 	return 0
 }
 
+# Moves the cut `_JOIN_TAGS` holds onto `MOVE_LAST`, where a move already sits right after its
+# commit – the tag alone, the branch unmoved, journaled as the tag's own move for `--undo`
+_JOIN_IN_PLACE () {
+	local REF=$(_CURRENT_REF) TIP=$(git rev-parse HEAD) TAGREF VAL C NEW JF="" LABEL TAB=$'\t'
+	local -i RC
+	if (( ${#_JOIN_TAGS} )); then
+		TAGREF=${_JOIN_TAGS[1]%% *} VAL=${_JOIN_TAGS[1]#* }
+		C=$(git rev-parse "$VAL^{commit}")
+		if ! _RETAG_VALUE "$TAGREF" "$VAL" "$MOVE_LAST"; then
+			PRINT_ERR "Tag ${TAGREF#refs/tags/} can't take in what already sits after ${C:0:12} – $REPLY – nothing was applied"
+			exit 1
+		fi
+		NEW=$REPLY
+		LABEL="move --at=${TAGREF#refs/tags/}"
+		# Journaled as the tag's own move under the lock every landing
+		# takes, so `--undo` takes back this one, never the run before
+		if JF=$(_JOURNAL_FILE_PATH); then
+			_JOURNAL_LOCK "$JF"
+			RC=$?
+			if (( RC )); then
+				_REFUSE_JOURNAL_LOCK "$JF" "nothing was applied" $RC
+				exit 1
+			fi
+		fi
+		# Under the branch's tip as read, so a peer's landing meanwhile refuses it
+		if ! git update-ref -m "git edit: $LABEL$_REFLOG_TAG" --stdin \
+			<<<"verify $REF $TIP"$'\n'"update $TAGREF $NEW $VAL" >/dev/null 2>&1; then
+			[ -n "$JF" ] && _JOURNAL_UNLOCK "$JF"
+			PRINT_ERR "Tag ${TAGREF#refs/tags/} or ${REF#refs/heads/} moved while this run read them, by another run or by hand – nothing was applied, so run it again"
+			exit 1
+		fi
+		if [ -n "$JF" ]; then
+			_JOURNAL_WRITE "$JF" "$EPOCHSECONDS $TAGREF $VAL $NEW $LABEL${_ACTOR_ID:+$TAB$_ACTOR_ID}" ""
+			_JOURNAL_UNLOCK "$JF"
+		fi
+		PRINT_TEXT "Tag %s took in what already sat right after its commit, %s → %s" 32 "${TAGREF#refs/tags/}" "${C:0:12}" "${MOVE_LAST:0:12}"
+	fi
+	PRINT_COMPLETED "$TIP" "$REF" false "${TAGREF:+${TAGREF#refs/tags/} moved onto ${MOVE_LAST:0:12}}"
+	exit 0
+}
+
 # Puts into `REPLY` the push that moves tag <tag> on each remote the repo knows to hold it – one
 # a fetch maps to `refs/remotes/<remote>/tags/`, as git keeps no record of pushed tags otherwise
 _PUSHED_TAG_CMD () {
@@ -4108,6 +4149,27 @@ GIT_UNDO () {
 		exit 1
 	fi
 	local TAB=$'\t'
+	# A tag a run moved alone, `--at` taking in commits already in place, goes back alone – by
+	# compare-and-swap from where the run put it, one moved since refused, one put back already kept
+	if [[ "$REF" == refs/tags/* ]]; then
+		CAND=$(git rev-parse -q --verify "$REF" 2>/dev/null)
+		if [ "$CAND" != "$OLD" ] && ! git update-ref -m "git edit: undo $LABEL$_REFLOG_TAG" "$REF" "$OLD" "$NEW" 2>/dev/null; then
+			_JOURNAL_UNLOCK "$JF"
+			PRINT_ERR "Tag ${REF#refs/tags/} has moved since that operation – refusing to move it back over that, so nothing was undone"
+			ECHO_E "\e[0;31m  Expected it at ${NEW:0:7}, found ${${CAND:-nothing}:0:7}.\e[0m" >&2
+			exit 1
+		fi
+		_JOURNAL_REPLACE "$JF" "$LINE" "$EPOCHSECONDS $REF $NEW $OLD undo $LABEL${_ACTOR_ID:+$TAB$_ACTOR_ID}"
+		_JOURNAL_UNLOCK "$JF"
+		PRINT_TEXT "%s" 32 "Undid: $LABEL – tag ${REF#refs/tags/} back on $(git rev-parse --short=12 "$OLD^{commit}" 2>/dev/null)"
+		if [ "$CAND" = "$OLD" ]; then
+			_EMIT_TRAILER "git-edit: ok – $REF unchanged, already at ${OLD:0:7}"
+		else
+			_EMIT_TRAILER "git-edit: ok – $REF moved $NEW → $OLD"
+		fi
+		_STATUS_EMITTED=true
+		return 0
+	fi
 	# Taken back already outside git-edit – the raw `update-ref` a refusal names, say –
 	# so nothing moves, while the journal records it undone, for a further undo to pass over
 	if [ "$(git rev-parse -q --verify "$REF" 2>/dev/null)" = "$OLD" ]; then
@@ -28085,7 +28147,14 @@ _PLAN_MOVE () {
 	# Named as a run where they are one, each by itself where something lies between them
 	MOVE_RUN=$(( ${MOVE_SPAN[(Ie)$MOVE_LAST]} - ${MOVE_SPAN[(Ie)$MOVE_FIRST]} + 1 == ${#MOVE_SET[@]} ))
 	# Already in position – an honest no-op instead of an empty rebase
+	MOVE_IN_PLACE=""
 	if [ "${(j: :)COMMITS_DESIRED}" = "${(j: :)MOVE_SPAN}" ]; then
+		# The cut `--at` names still takes them in, once any wait is over
+		if [ -n "$_AT_TAG" ]; then
+			MOVE_IN_PLACE=1
+			_JOIN_READ "$_AT_TAG" "$MOVE_ANCHOR"
+			return 0
+		fi
 		if [ ${#MOVE_SET[@]} -eq 1 ]; then
 			PRINT_TEXT "Commit %s already sits directly $MOVE_KIND %s – nothing to move" 36 "${MOVE_FIRST:0:7}" "${MOVE_ANCHOR:0:7}"
 		else
@@ -29388,6 +29457,7 @@ if [ ${#OPT_MOVE} -gt 0 ]; then
 	done
 	_PLAN_MOVE "$MOVE_ANCHOR" "${MOVE_ARGS[@]}"
 	_AWAIT_PAUSE _PLAN_MOVE "${PINNED[@]}"
+	[ -n "$MOVE_IN_PLACE" ] && _JOIN_IN_PLACE
 	if [ ${#MOVE_SET[@]} -eq 1 ]; then
 		PRINT_ACTION "Moving %s $MOVE_KIND %s..." "$MOVE_FIRST" "$MOVE_ANCHOR"
 	elif [ $MOVE_RUN -eq 1 ]; then
