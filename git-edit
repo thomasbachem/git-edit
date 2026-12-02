@@ -1702,7 +1702,7 @@ _PRINT_MOVED_LINES_STAGED () {
 	(( ${#MV} )) && C=$(git -C "$WT" rev-parse -q --verify "$C^{commit}" 2>/dev/null) || return 0
 	# Each line with a word a moved commit older than it adds, whitespace aside
 	for M in "${MV[@]}"; do
-		git -C "$WT" merge-base --is-ancestor "$M" "$C" 2>/dev/null || continue
+		[ "$M" != "$C" ] && git -C "$WT" merge-base --is-ancestor "$M" "$C" 2>/dev/null || continue
 		for L in "${(@f)$(git -C "$WT" diff-tree -p -U0 --root --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color "$M" 2>/dev/null | \
 			LC_ALL=C awk '/^\+\+\+ / { next } /^\+/')}"; do
 			[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && ADDS[${(j: :)${=${L:1}}}]=${ADDS[${(j: :)${=${L:1}}}]:-${M:0:7}}
