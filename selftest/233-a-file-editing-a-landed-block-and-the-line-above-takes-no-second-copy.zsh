@@ -72,7 +72,7 @@ _DD_REFUSED () {
 # Checks the last run refused with the remedy for a file holding its own version of the block
 _DD_OWN () {
 	# Args: <description>
-	_ST_EQ "$1" "$RC:$(git rev-parse HEAD):$(grep -c -e 'holds its own version of what landed, beside which a' <<<"$OUT"):$(grep -c -e '--carry=' <<<"$OUT")" "1:$DD_TIP:1:0"
+	_ST_EQ "$1" "$RC:$(git rev-parse HEAD):$(grep -c -e 'holds its own version of what landed, which a' <<<"$OUT"):$(grep -c -e '--carry=' <<<"$OUT")" "1:$DD_TIP:1:0"
 }
 _ST_PZ_NEW dd
 _ST_PZ_C init.txt i "DD init"
@@ -104,12 +104,12 @@ cat > "$TMP/dd-edits.json" <<EOF
 EOF
 _ST_RUN --commit --text "DD caller $DD_K" --edits="$TMP/dd-edits.json"
 _DD_OWN "as do those edits made by --edits"
-_ST_OUT_HAS "naming what the pairs compose, not the checkout file" "What --edits compose in dd$DD_K.swift holds its own version of what landed, beside which a merge would add it a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block"
+_ST_OUT_HAS "naming what the pairs compose, not the checkout file" "What --edits compose in dd$DD_K.swift holds its own version of what landed, which a merge would add a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block"
 _ST_OUT_LACKS "nor its diff" 'git diff '
 _DD_LINES both > "$TMP/dd-put"
 _ST_RUN --commit --text "DD caller $DD_K" --put "dd$DD_K.swift=$TMP/dd-put"
 _DD_OWN "and that file put whole"
-_ST_OUT_HAS "naming the file put" "What you put as dd$DD_K.swift holds its own version of what landed, beside which a merge would add it a second time – pass --base as above only where it is the tip with your own edits of the block, else rebuild it from the tip"
+_ST_OUT_HAS "naming the file put" "What you put as dd$DD_K.swift holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move among them, else rebuild it from the tip"
 _DD_TRY above
 _DD_LANDED "as before, one editing the line above alone lands" above
 _DD_TRY inside

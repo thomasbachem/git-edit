@@ -4682,7 +4682,7 @@ _STATUS_UNBROUGHT () {
 				# One holding its own version of a block that landed takes no carry, which doubles it
 				_BLOB_AT "$TIP" "$P"
 				if [ -n "$REPLY" ] && { _MERGE_DOUBLES_LANDING "$OURS" "$B" "$REPLY"; (( $? == 2 )); }; then
-					PRINT_TEXT "Left unbrought by a run's sync, holding its own version of a block that landed, which a carry or merge would add a second time: %s – look at %s: commit it with --base=%s only where that shows nothing but your own edits, else take the block in from the tip (%s)" 33 \
+					PRINT_TEXT "Left unbrought by a run's sync, holding its own version of a block that landed, which a carry or merge would add a second time: %s – look at %s: commit it with --base=%s only where that shows nothing but your own edits, a block you moved among them, else take in from the tip (%s) what it shows your file lacking" 33 \
 						"$(_ALL_PATHS "$P")" "'git diff ${TIP:0:12} -- <path>'" "${TIP:0:12}" "git show ${TIP:0:12}:<path>"
 					continue
 				fi
@@ -6887,7 +6887,7 @@ _SYNC_CHECKOUT () {
 				_MERGE_DOUBLES_LANDING "${DBL[@]}"
 				case $? in
 					0) cat "$CO/$SRC" > "$OUTF" 2>/dev/null || WHY="not writable" ;;
-					2) if [ "$SRC" = "$P" ] && [ -z "$OWN_HOOK" ]; then DBL_HELD=1; else WHY="their own version of a block that landed beside, which a merge would add a second time"; fi ;;
+					2) if [ "$SRC" = "$P" ] && [ -z "$OWN_HOOK" ]; then DBL_HELD=1; else WHY="their own version of a block that landed, which a merge would add a second time"; fi ;;
 				esac
 			fi
 		fi
@@ -12832,7 +12832,8 @@ _EDITS_MISS_LANDING () {
 _MERGE_DOUBLES_LANDING () {
 	# Args: <ours blob> <before blob> <after blob> – 2 where <ours> holds its own version
 	#       of any block the merge adds instead, edited or stale alike, which merging doubles,
-	#       whatever else it adds – a copy lacking a line beside it too
+	#       whatever else it adds – a copy lacking a line beside it too, and one held elsewhere,
+	#       moved or grown, which content can't tell from a snippet used twice
 	local O B A M LANDING ADDED KEPT OUT=""
 	local -i DRC
 	O=$(MKTEMP_FILE git-edit-ours) B=$(MKTEMP_FILE git-edit-base) A=$(MKTEMP_FILE git-edit-theirs)
@@ -12996,6 +12997,31 @@ _MERGE_DOUBLES_LANDING () {
 					}
 					return near
 				}
+				# Tells whether <ours> holds, as often as <after> holds them, the <k> lines the merge added at
+				# any of its lines <lo> to <hi> – in order within twice their length, blank edge lines aside,
+				# three the before lacked among them
+				function far(lo, hi, k,   j, s, t, i, n, c, L) {
+					for (j = lo; j <= hi; j++) {
+						for (s = j; s < j + k && m[s] ~ /^[ \t\r]*$/; s++);
+						for (t = j + k - 1; t > s && m[t] ~ /^[ \t\r]*$/; t--);
+						split("", L); n = c = 0
+						for (i = s; i <= t && i < j + k; i++) { L[1, ++n] = m[i]; if (!(m[i] in before)) c++ }
+						if (c < 3) continue
+						c = count(a, na, L, 1, n)
+						if (c && within(o, no, L, n, 2 * n) >= c) return 1
+					}
+					return 0
+				}
+				# Counts the stretches of <F>, each at most <w> lines, holding the <n> lines of <L> in order
+				function within(F, nf, L, n, w,   t, i, q, c) {
+					for (t = 1; t <= nf; t++) {
+						if (F[t] != L[1, 1]) continue
+						i = 2
+						for (q = t + 1; i <= n && q < t + w && q <= nf; q++) if (F[q] == L[1, i]) i++
+						if (i > n) { c++; t = q - 1 }
+					}
+					return c + 0
+				}
 				END {
 					if (!g) exit
 					# Each line of <after> where <ours> keeps it, else the hunk taking it out
@@ -13026,10 +13052,10 @@ _MERGE_DOUBLES_LANDING () {
 						for (hi = Q[e]; hi + k <= nm && m[hi] == m[hi + k]; hi++);
 						v = 0
 						for (j = lo; j <= hi && !v; j++) v = inplace(j, IX[e] + j - Q[e], k)
-						if (v) copy = 1; else lacks = 1
+						if (v || far(lo, hi, k)) copy = 1; else lacks = 1
 					}
-					# One block added beside the version <ours> holds of it decides, whatever else the merge adds
-					# – a carry would double it, while taking the block in from the tip brings the rest along
+					# One block added beside the version <ours> holds of it, or apart from it, decides whatever
+					# else the merge adds – a carry would double it, and resolving it by hand brings the rest along
 					if (copy) print "copy"
 					else if (!lacks) print "held"
 				}' "$LANDING" "$ADDED" "$O" "$M" "$B" "$A" "$KEPT")
@@ -13462,13 +13488,13 @@ _GUARD_WHOLE_LANDINGS () {
 					# • Where this landing's sync conflicted, its record tells the edits predate it – they
 					#   take it back until changed on its lines since, or holding all of it
 					if (( MRC == 0 )); then
-						# A clean one lacks it unless all it adds is a landed block a second time – one beside
-						# the file's own version of it takes a remedy of its own, as a carry or merge doubles it
+						# A clean one lacks it unless all it adds is a landed block a second time – one where the
+						# file holds its own version of it takes a remedy of its own, as a carry or merge doubles it
 						[ "$MERGED" != "$O" ] || continue
 						_MERGE_DOUBLES_LANDING "$O" "$BEFORE" "$AFTER"
 						case $? in
 							0) continue ;;
-							2) KIND=doubled GONE=", a merge adding its block a second time beside your own version of it" ;;
+							2) KIND=doubled GONE=", your file holding its own version of its block, which a merge would add a second time" ;;
 						esac
 						MCLEAN=1
 					elif (( MRC <= 127 )); then
@@ -13866,11 +13892,11 @@ _GUARD_WHOLE_LANDINGS () {
 		Q=$(_LIT "$(_ALL_PATHS -q "${DOUBLED[@]}")")
 		case "$_WHOLE_WHAT" in
 			"Changed by "*)
-				ECHO_E "\e[0;31m  What ${_WHOLE_WHAT#Changed by } compose in $Q holds its own version of what landed, beside which a merge would add it a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block, else leave those out, which keeps the block as the tip has it, then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  What ${_WHOLE_WHAT#Changed by } compose in $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block, a move among them, else leave those out, which keeps the block as the tip has it, then run this again.\e[0m" >&2 ;;
 			'Put or removed')
-				ECHO_E "\e[0;31m  What you put as $Q holds its own version of what landed, beside which a merge would add it a second time – pass --base as above only where it is the tip with your own edits of the block, else rebuild it from the tip (git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  What you put as $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move among them, else rebuild it from the tip (git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2 ;;
 			*)
-				ECHO_E "\e[0;31m  Your $Q holds its own version of what landed, beside which a carry or merge would add it a second time – look at '$DIFF -- <path>': pass --base as above only where it shows nothing but your own edits, else take the block in from the tip (git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  Your $Q holds its own version of what landed, which a carry or merge would add a second time – look at '$DIFF -- <path>': pass --base as above only where it shows nothing but your own edits, a block you moved among them, else take in from the tip (git show ${WHOLE_HEAD:0:12}:<path>) what it shows your file lacking, then run this again.\e[0m" >&2 ;;
 		esac
 	fi
 	exit 1

@@ -68,7 +68,7 @@ _SC_TRY () {
 # Checks the last run refused with the remedy for a file holding its own version of the block
 _SC_OWN () {
 	# Args: <description>
-	_ST_EQ "$1" "$RC:$(git rev-parse HEAD):$(grep -c -e 'holds its own version of what landed, beside which a' <<<"$OUT"):$(grep -c -e '--carry=' <<<"$OUT")" "1:$SC_TIP:1:0"
+	_ST_EQ "$1" "$RC:$(git rev-parse HEAD):$(grep -c -e 'holds its own version of what landed, which a' <<<"$OUT"):$(grep -c -e '--carry=' <<<"$OUT")" "1:$SC_TIP:1:0"
 }
 # Checks the last commit landed the file as <gen> has <variant>, right on the peer's landing
 _SC_LANDED () {
