@@ -13617,21 +13617,25 @@ _GAINED_LINES () {
 }
 
 # Tells whether a removal leaves a landing on the file whole – `GAINED` holding every line it
-# added that the tip still holds, beside the same lines, and none it removed that the tip lacks
+# added that the tip still holds, beside the same lines, and none it removed that the tip lacks,
+# nor a copy of one it holds beside the lines it stood between
 _REMOVAL_KEEPS_LANDING () {
 	# Args: <blob before the landing, or ""> <blob after it> <tip's blob> – reads `GAINED`
-	local B A T NEW ADDED REMOVED
+	local B A T NEW ADDED LOST REMOVED
 	B=$(_SORTED_LINES "$1") && A=$(_SORTED_LINES "$2") && T=$(_SORTED_LINES "$3") || return 1
 	# A pair counts beside a line it added – one a cut leaves joined holds nothing of it
 	NEW=$(LC_ALL=C comm -23 <(print -r -- "$A") <(print -r -- "$B") | LC_ALL=C comm -12 - <(print -r -- "$T"))
 	ADDED=$(LC_ALL=C awk -F '\037' 'NR == FNR { if ($1 != "" || NF < 3) L[$0]; next }
 		$1 != "" || NF < 3 || ($2 in L) || ($3 in L)' <(print -r -- "$NEW") <(print -r -- "$NEW"))
-	REMOVED=$(LC_ALL=C comm -23 <(print -r -- "$B") <(print -r -- "$A") | LC_ALL=C comm -23 - <(print -r -- "$T") | \
-		LC_ALL=C awk -F '\037' '$1 != "" || NF < 3')
+	# A line it removed counts where the tip lacks it, a copy of one the tip still holds by the pairs
+	# it stood in – each as often as it occurs, beyond the copies the tip holds, which the move takes
+	LOST=$(LC_ALL=C comm -23 <(print -r -- "$B") <(print -r -- "$A"))
+	REMOVED=$({ print -r -- "$LOST" | LC_ALL=C awk -F '\037' '$1 != "" || NF < 3' | LC_ALL=C comm -23 - <(print -r -- "$T")
+		print -r -- "$LOST" | LC_ALL=C awk -F '\037' '$1 == "" && NF == 3'; } | LC_ALL=C sort)
 	# A file it added moves only with content – an empty one's removal takes it back
 	[ -n "$1$ADDED" ] || return 1
 	[ -z "$(LC_ALL=C comm -23 <(print -r -- "$ADDED") <(print -r -- "$GAINED"))" ] && \
-		[ -z "$(LC_ALL=C comm -12 <(print -r -- "$REMOVED") <(print -r -- "$GAINED"))" ]
+		[ -z "$(LC_ALL=C comm -12 <(print -r -- "$REMOVED") <(LC_ALL=C comm -23 <(print -r -- "$GAINED") <(print -r -- "$T")))" ]
 }
 
 # Tells whether the whole commit adds back a path landing <k> of `MOVES` removed

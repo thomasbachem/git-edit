@@ -1331,7 +1331,8 @@ them. It also refuses a file such a run removed, the removal of one it added
 or edited, a file written whole in place of one it added, one still under the
 mode before a flip of its executable bit, and one lacking the bit it was added
 with. A removal passes where the files the commit adds or changes, by any route, gain every line that run added and the tip still
-holds, beside the same lines, and none it removed \(em its content moved
+holds, beside the same lines, and none it removed, nor a copy of a line the
+tip still holds beside the lines it stood between \(em its content moved
 elsewhere, though not back to a name that run took away, nor for an empty
 file, a binary or a submodule, which have no lines to move. The refusal
 names the run and the remedy, its closing line each run's label and range, the
