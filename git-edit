@@ -13662,8 +13662,8 @@ _GUARD_WHOLE_LANDINGS () {
 	local -i NOW=$(date +%s) K I RI RJ OLDEST_K=0 MRC
 	local OLDEST_OLD=""
 	local -a J MOVES CHANGED QUERIES ANSWERS HITS HIT_PATHS M RESTORE REMOVED EDITED RF RT RENAMED LIVE RAW LM OWN
-	local -a CHMOD_X CHMOD_NX CARRIED RENAMED_DST UNB R REWRITTEN DROPS TIPS MQ DOUBLED ADDS MOVE_HITS
-	local KIND BMODE AMODE HIT B L FROM UB UB_READ="" FIRST_OLD="" GAINED="" GAINED_READ="" MOVE_HIT=""
+	local -a CHMOD_X CHMOD_NX CARRIED RENAMED_DST UNB R REWRITTEN DROPS TIPS MQ DOUBLED ADDS MOVE_HITS BINARY UNSEEN
+	local KIND BMODE AMODE HIT B L FROM UB UB_READ="" FIRST_OLD="" GAINED="" GAINED_READ="" MOVE_HIT="" CO_FILE MARK="" MARK_READ=""
 	local -i FIRST_K=0
 	# The paths a run's sync left unbrought, read where a merge first conflicts
 	# – and those of a rewritten landing whose merge into the file conflicts
@@ -13981,10 +13981,29 @@ _GUARD_WHOLE_LANDINGS () {
 							KIND=unbrought UNB_AT[$P]=${R[1]}
 						fi
 					else
-						continue
+						# No merge reads a binary – where this landing's sync left it, the record tells
+						# the file lacks the landing until it holds what landed, the tip still holding it
+						[ "$TIP" != "$BEFORE" ] || continue
+						[ -n "$UB_READ" ] || { UB_READ=1; _UNBROUGHT_READ "$TOPDIR"; }
+						R=(${=UNBROUGHT[$P]}) CO_FILE=""
+						{ [[ "${_WHOLE_WHAT:-Committed whole}" == (*" whole"|"Folded as staged") ]] || \
+							[ "$(_WORKTREE_HASH "$TOPDIR" "$P" 2>/dev/null)" = "$O" ]; } && CO_FILE=1
+						if (( ${#R} >= 4 )) && [ "${R[2]}" = "${M[2]}" ] && [ "${R[3]}" = "${M[3]}" ] && [ -n "$CO_FILE" ]; then
+							KIND=binary GONE=", its sync leaving the binary in your checkout as it was"
+						else
+							# Only the checkout's own file shows it was built on what landed, on the base
+							# its record names or a sync's mark – an edit or a patch rests on the tip
+							[[ "$_WHOLE_WHAT" == "Changed by "* ]] && continue
+							if [ -n "$CO_FILE" ] && (( ! ${#R} )); then
+								[ -n "$MARK_READ" ] || { MARK_READ=1; _BROUGHT_READ "$TOPDIR" "$REF"; (( ${#reply} )) || MARK=$REPLY; }
+								R=($MARK)
+							fi
+							[ -n "$CO_FILE" ] && (( ${#R} )) && { git merge-base --is-ancestor "${M[3]}" "${R[1]}" 2>/dev/null || \
+								[[ "$(git rev-parse -q --verify "${R[1]}:$P" 2>/dev/null)" == ("$AFTER"|"$TIP") ]]; } && continue
+							KIND=unseen GONE=", nothing showing the binary you took was built on what landed"
+						fi
 					fi
-					_MERGED_INTO "$TIP" "$BEFORE" "$AFTER"
-					[ "$REPLY" = "$TIP" ] || continue
+					(( MRC > 127 )) || { _MERGED_INTO "$TIP" "$BEFORE" "$AFTER"; [ "$REPLY" = "$TIP" ]; } || continue
 				fi
 				HIT=1
 			done
@@ -14093,6 +14112,8 @@ _GUARD_WHOLE_LANDINGS () {
 					;;
 				restore) RESTORE+=("$P") ;;
 				unbrought) UNB+=("$P") ;;
+				binary) BINARY+=("$P") ;;
+				unseen) UNSEEN+=("$P") ;;
 				rewritten) REWRITTEN+=("$P") ;;
 				own) OWN+=("$P") ;;
 				# Named as the caller has it, a rename's new name
@@ -14248,7 +14269,7 @@ _GUARD_WHOLE_LANDINGS () {
 			RESTORE=() RENAMED=() OWN=() REMOVED=() CHMOD_X=() CHMOD_NX=()
 			;;
 		"Folded from --tree")
-			ECHO_E "\e[0;31m  The tree predates what landed – compose it again on the current tip, then run this again.\e[0m" >&2
+			(( ${#HITS} > ${#UNSEEN} )) && ECHO_E "\e[0;31m  The tree predates what landed – compose it again on the current tip, then run this again.\e[0m" >&2
 			RESTORE=() RENAMED=() OWN=() CHMOD_X=() CHMOD_NX=()
 			;;
 		'Put or removed')
@@ -14256,7 +14277,7 @@ _GUARD_WHOLE_LANDINGS () {
 			# removed is left out below, and a removal is looked at first, whatever the landing did
 			local -a PUT_STALE
 			for P in "${HIT_PATHS[@]}"; do
-				(( ${PUTS[(Ie)$P]} )) && ! (( ${REMOVED[(Ie)$P]} + ${UNB[(Ie)$P]} + ${DOUBLED[(Ie)$P]} )) || continue
+				(( ${PUTS[(Ie)$P]} )) && ! (( ${REMOVED[(Ie)$P]} + ${UNB[(Ie)$P]} + ${DOUBLED[(Ie)$P]} + ${BINARY[(Ie)$P]} + ${UNSEEN[(Ie)$P]} )) || continue
 				if (( ! ${+AWAY[$P]} )); then
 					PUT_STALE+=("$P")
 					continue
@@ -14326,6 +14347,12 @@ _GUARD_WHOLE_LANDINGS () {
 		_MERGE_CMD "${UNB_AT[$P]}" "$WHOLE_HEAD" "$P" "$P" "$P"
 		ECHO_E "\e[0;31m  Your checkout's $(_LIT "$(_SHQ "$P")") still sits on ${UNB_AT[$P]:0:7}, where the sync of what landed conflicted with its edits – merge that in, markers and all, with: $(_LIT "${AT}$REPLY") – resolve the conflict, then $Q.\e[0m" >&2
 	done
+	# A binary no merge reads – the edits made again on what landed, which `--base` then lets through
+	_MARK_LITERAL "${BINARY[@]}"
+	[ ${#BINARY} -gt 0 ] && ECHO_E "\e[0;31m  Your $(_LIT "$(_ALL_PATHS -q "${reply[@]}")") predates what landed, a binary its sync left as it was, which no merge reads – make your edits again on the tip's copy (git show ${WHOLE_HEAD:0:12}:<path>), then pass --base as above.\e[0m" >&2
+	# Nor one nothing shows was built on what landed – an edit made there is `--base`'s to let through
+	_MARK_LITERAL "${UNSEEN[@]}"
+	[ ${#UNSEEN} -gt 0 ] && ECHO_E "\e[0;31m  Your $(_LIT "$(_ALL_PATHS -q "${reply[@]}")") differs from what landed, a binary no merge reads, and nothing shows it was built on that – where you made your edits on the tip's copy, pass --base as above, else make them again there (git show ${WHOLE_HEAD:0:12}:<path>) first.\e[0m" >&2
 	for P in "${REWRITTEN[@]}"; do
 		_MERGE_CMD "${UNB_AT[$P]}" "$WHOLE_HEAD" "$P" "$P" "$P"
 		# A clash there is as likely a rewrite of the landed lines as a file predating them

@@ -1373,7 +1373,19 @@ what landed or its owner changed the conflicting lines since, the rest held.
 The refusal names the
 .B git merge\-file
 the sync named. It does the same for edits beside the landed lines there,
-which conflict as that sync did. Nor does a run taken
+which conflict as that sync did. A binary left there, which no merge reads,
+takes it back until it holds what landed, the refusal naming its edits made
+again on the tip's copy, with
+.BR \-\-base .
+Elsewhere a binary taken from a put, a tree or a file whole that differs from
+what such a run left takes it back as well, unless it is the checkout's own
+file and the record or the checkout's mark shows a sync brought it past that
+run \(em input from elsewhere, or a checkout no sync brought along, tells
+nothing of what it was built on. Where it holds edits made on the landed
+version,
+.B \-\-base
+lets it through.
+Nor does a run taken
 out since: one commit a drop removed, matched by the author date and email
 every rewrite keeps, or a run changing a file's content alone where a later
 tip held the file as before it again.
