@@ -23284,6 +23284,55 @@ _STILL_REWRITTEN () {
 		/^\+/ { if (covered("MN", OY, 0)) print; OY++ }'
 }
 
+# Prints the lines <tree> removes from <base> in <file> whose place a hunk
+# of an <own commit> covers – mapped onto that commit's parent – so a line
+# a stop's commits rewrite themselves, whatever text the new order put under it
+_STOP_REWRITES () {
+	# Args: <worktree> <base> <tree> <file, from the top> <own commit>...
+	local WT=$1 C
+	local -a DIFF=(-p -U0 --no-renames --no-ext-diff --no-textconv --no-color)
+	{
+		print -r -- '=D'; git -C "$WT" diff-tree "${DIFF[@]}" "$2" "$3" -- ":(literal)$4"
+		for C in "${@:5}"; do
+			git -C "$WT" rev-parse -q --verify "$C^{commit}" >/dev/null || continue
+			print -r -- '=M'; git -C "$WT" diff-tree "${DIFF[@]}" "$2" "$C^" -- ":(literal)$4"
+			print -r -- '=H'; git -C "$WT" diff-tree "${DIFF[@]}" --no-commit-id "$C" -- ":(literal)$4"
+		done
+	} 2>/dev/null | LC_ALL=C awk '
+		# Marks each removed line whose place, mapped through `=M`, a hunk of `=H` overlaps
+		function judge(   i, k, x, s, l, t, n, lo, hi, off) {
+			for (i = 1; i <= ND; i++) {
+				if (DONE[i]) continue
+				x = DX[i]; off = 0; lo = -1
+				for (k = 1; k <= NM; k++) {
+					s = MS[k]; l = ML[k]; t = MT[k]; n = MN[k]
+					if (l > 0 && x >= s && x < s + l) { lo = n > 0 ? t : t + 1; hi = n > 0 ? t + n : t + 1; break }
+					if ((l > 0 && s + l <= x) || (l == 0 && s < x)) off += n - l
+				}
+				if (lo < 0) { lo = x + off; hi = lo + 1 }
+				for (k = 1; k <= NH; k++) {
+					s = HS[k]; l = HL[k]
+					if (l > 0 && (lo > s ? lo : s) < (hi < s + l ? hi : s + l)) { DONE[i] = 1; break }
+				}
+			}
+		}
+		/^=(D|M|H)$/ { if (S == "H") judge(); S = substr($0, 2); H = 0; if (S == "M") NM = NH = 0; next }
+		/^@@/ {
+			H = 1
+			split(substr($2, 2), A, ","); split(substr($3, 2), B, ",")
+			a = A[1] + 0; b = (2 in A) ? A[2] + 0 : 1; c = B[1] + 0; d = (2 in B) ? B[2] + 0 : 1
+			if (S == "D") X = a
+			else if (S == "M") { NM++; MS[NM] = a; ML[NM] = b; MT[NM] = c; MN[NM] = d }
+			else { NH++; HS[NH] = a; HL[NH] = b }
+			next
+		}
+		H && S == "D" && /^-/ { ND++; DX[ND] = X++; DT[ND] = $0 }
+		END {
+			if (S == "H") judge()
+			for (i = 1; i <= ND; i++) if (DONE[i]) print DT[i]
+		}'
+}
+
 # Prints the lines of <original>'s change to <file> whose rewrite <rebuilt> still makes on a line
 # holding them – moved, indented or extended by what now comes before it, which no place maps
 _STILL_REWORDED () {
@@ -23441,7 +23490,8 @@ _GUARD_ABSORBED () {
 	local -i I P V SIG MOVED ALL_SIG LOST_SIG
 	local -a SH SB SF REBUILT LEFT_OUT FILES INTO LOSTL LOST LOST_WHY VO VR VL HUNKS SUPERSEDED LOST_FROM LOST_AT
 	local -A PAIRED CHAIN AT HELD TOOK LEFT_AT OWNS UNDONE HUNK_HELD SWAPPED HUNK_ADDS REPLACED REBASED ELSEWHERE
-	local -A TEXT_IN CARRIED CARRY SKIP
+	local -A TEXT_IN CARRIED CARRY SKIP REDONE STILL_RW STILL_RD
+	local -a UNREBASED
 	[ -n "$STATE_STOPS" ] && [ -n "$STATE_REPLAY" ] || return 0
 	# Each stop's tip, the commit it builds and its files, NUL-joined
 	for T in ${(z)STATE_STOPS}; do
@@ -23544,24 +23594,45 @@ _GUARD_ABSORBED () {
 				HUNK_ADDS[${L%%$'\t'*}]=1
 				(( ${+HELD[${L#*$'\t'}]} )) && HUNK_HELD[${L%%$'\t'*}]=${HELD[${L#*$'\t'}]}
 			done
+			# Replaced only where a hunk of the holding stop's own commits covers the line's place,
+			# rewriting it again – never a stop whose commits left that line alone
 			for L in "${HUNKS[@]}"; do
 				[[ "${L#*$'\t'}" == -* ]] || continue
 				(( ${+HUNK_HELD[${L%%$'\t'*}]} )) && SWAPPED[${L#*$'\t'}]=${HUNK_HELD[${L%%$'\t'*}]}
-				(( ${+HUNK_ADDS[${L%%$'\t'*}]} && ! ${+HUNK_HELD[${L%%$'\t'*}]} )) && REPLACED[${L#*$'\t'}]=1
+				(( ${+HUNK_ADDS[${L%%$'\t'*}]} && ! ${+HUNK_HELD[${L%%$'\t'*}]} && ${+HELD[${L#*$'\t'}]} )) || continue
+				K=${HELD[${L#*$'\t'}]}
+				(( ${+REDONE[$K:$FILE]} )) || REDONE[$K:$FILE]=$(_STOP_REWRITES "$WT" "$K^" "$K" "$FILE" ${=CHAIN[$K]})
+				(( ${${(f)REDONE[$K:$FILE]}[(Ie)${L#*$'\t'}]} )) && REPLACED[${L#*$'\t'}]=1
 			done
 			# A line that would count as taken in whose place the rebuilt commit still
 			# rewrites, or whose rewrite it still makes on a line holding it, is its change
-			# rebased onto the stop's, never taken in – it counts toward neither side
-			REBASED=()
+			# rebased onto the stop's, never taken in – it counts toward neither side, by copy,
+			# one the rebuilt commit still makes itself excusing no other
+			REBASED=() STILL_RW=() STILL_RD=()
 			if [ -n "$R" ]; then
 				for L in "${LOSTL[@]}"; do
 					(( ${+HELD[$L]} || ${+SWAPPED[$L]} )) || continue
-					for K in "${(@f)$(_STILL_REWRITTEN "$WT" "$O" "$R" "$FILE")}" "${(@f)$(_STILL_REWORDED "$WT" "$O" "$R" "$FILE")}"; do
-						[ -n "$K" ] && (( ${+HELD[$K]} || ${+SWAPPED[$K]} )) && REBASED[$K]=1
+					for K in "${(@f)$(_STILL_REWRITTEN "$WT" "$O" "$R" "$FILE")}"; do
+						[ -n "$K" ] && (( ${+HELD[$K]} || ${+SWAPPED[$K]} )) && STILL_RW[$K]=$(( ${STILL_RW[$K]:-0} + 1 ))
+					done
+					for K in "${(@f)$(_STILL_REWORDED "$WT" "$O" "$R" "$FILE")}"; do
+						[ -n "$K" ] && (( ${+HELD[$K]} || ${+SWAPPED[$K]} )) && STILL_RD[$K]=$(( ${STILL_RD[$K]:-0} + 1 ))
+					done
+					# Either may name a line the other does – the larger count stands
+					for K in "${(@k)STILL_RW}" "${(@k)STILL_RD}"; do
+						REBASED[$K]=$(( ${STILL_RW[$K]:-0} > ${STILL_RD[$K]:-0} ? ${STILL_RW[$K]:-0} : ${STILL_RD[$K]:-0} ))
+					done
+					for K in "${(@f)$(_COMMIT_CHANGE_LINES "$WT" "$R" "$FILE")}"; do
+						(( ${+REBASED[$K]} )) && REBASED[$K]=$(( ${REBASED[$K]} - 1 ))
 					done
 					break
 				done
 			fi
+			UNREBASED=()
+			for L in "${LOSTL[@]}"; do
+				if (( ${REBASED[$L]:-0} > 0 )); then REBASED[$L]=$(( ${REBASED[$L]} - 1 )); else UNREBASED+=("$L"); fi
+			done
+			LOSTL=("${UNREBASED[@]}")
 			# A line it rewrote that the stop's commit only rewrites again – that line's old text
 			# alone there, not what its hunk put in its place – counts where the later commit lost
 			# most of its change to the file, a commit keeping the rest of it named as superseded
@@ -23577,7 +23648,7 @@ _GUARD_ABSORBED () {
 				[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && ALL_SIG+=1
 			done
 			for L in "${LOSTL[@]}"; do
-				[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+REBASED[$L]} && ! ${+ELSEWHERE[${L:0:1}${(j: :)${=${L:1}}}]} )) && LOST_SIG+=1
+				[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+ELSEWHERE[${L:0:1}${(j: :)${=${L:1}}}]} )) && LOST_SIG+=1
 			done
 			# So did a rewrite whose changed words the rebuilt commit makes in another file,
 			# the line reworded there – never one the later commit made already – asked
@@ -23596,16 +23667,14 @@ _GUARD_ABSORBED () {
 				done
 				LOST_SIG=0
 				for L in "${LOSTL[@]}"; do
-					[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+REBASED[$L]} && ! ${+ELSEWHERE[${L:0:1}${(j: :)${=${L:1}}}]} )) && LOST_SIG+=1
+					[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+ELSEWHERE[${L:0:1}${(j: :)${=${L:1}}}]} )) && LOST_SIG+=1
 				done
 			fi
 			# A lost line the stop's own change undoes is the new order's doing, a moved commit's
 			# change cancelling against it, not taken in – so it counts toward neither side
 			for L in "${LOSTL[@]}"; do
 				[[ "${L:1}" == *[^[:space:][:punct:]]* ]] || continue
-				if (( ${+REBASED[$L]} )); then
-					continue
-				elif (( ${+HELD[$L]} && ${+REPLACED[$L]} && LOST_SIG * 2 <= ALL_SIG )); then
+				if (( ${+HELD[$L]} && ${+REPLACED[$L]} && LOST_SIG * 2 <= ALL_SIG )); then
 					SUPERSEDED+=("$(git -C "$WT" log -1 --format='%h %s' "${R:-$O}") – $FILE: ${${L:1}:0:72}")
 					continue
 				elif (( ${+HELD[$L]} )); then
@@ -23767,7 +23836,7 @@ _GUARD_STOP_TAKES_IN () {
 	local WT=$1 GD STOP="" BASE TREE C F L LINE CUR WAY MOVABLE=1 ANY_READ=""
 	local -i I IN_GROUP=1 ALL_SIG HELD_SIG COUNTED
 	local -a W STEPS OWN_C LATER FILES FOUND FOUND_FILES FROMS ENTRIES HELD RES
-	local -A OWN OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD OWN_ANY NOT KEEP BASE_LINES
+	local -A OWN OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD OWN_ANY NOT KEEP BASE_LINES REDONE
 	[ -n "$STATE_REPLAY" ] && [ -n "$STATE_STOP_HEAD" ] || return 0
 	GD=$(git -C "$WT" rev-parse --path-format=absolute --git-dir 2>/dev/null)
 	[ -n "$GD" ] && [ -d "$GD/rebase-merge" ] || return 0
@@ -23876,6 +23945,8 @@ _GUARD_STOP_TAKES_IN () {
 			TOOK=("${(@kv)KEEP}")
 		fi
 		(( ${#TOOK} )) || continue
+		REDONE=()
+		for L in "${(@f)$(_STOP_REWRITES "$WT" "$BASE" "$TREE" "$F" "${OWN_C[@]}")}"; do [ -n "$L" ] && REDONE[$L]=1; done
 		# Each later pick's change to the file in one read, as "<commit>\t<hunk>\t<line>"
 		ENTRIES=("${(@f)$(print -rl -- "${LATER[@]}" | git -C "$WT" log --no-walk=unsorted --stdin --format='%x01%H' -p -U0 \
 			--no-renames --no-ext-diff --no-textconv --no-color -- ":(literal)$F" 2>/dev/null | \
@@ -23887,10 +23958,12 @@ _GUARD_STOP_TAKES_IN () {
 			C=${LINE%%$'\t'*}
 			if [ "$C" != "$CUR" ] && [ -n "$CUR" ]; then
 				# A held line it removes from a hunk putting lines in its place, none of them held,
-				# is a rewrite the stop's commit makes again – superseded where most of its change survives
+				# at a place a hunk of the stop's own commits covers, is a rewrite the stop's commit
+				# makes again – superseded where most of its change survives
 				COUNTED=0
 				for L in "${HELD[@]}"; do
-					[[ "${L#*$'\t'}" == -* ]] && (( ${+HUNK_ADDS[${L%%$'\t'*}]} && ! ${+HUNK_HELD[${L%%$'\t'*}]} && HELD_SIG * 2 <= ALL_SIG )) && continue
+					[[ "${L#*$'\t'}" == -* ]] && (( ${+HUNK_ADDS[${L%%$'\t'*}]} && ! ${+HUNK_HELD[${L%%$'\t'*}]} && \
+						${+REDONE[${L#*$'\t'}]} && HELD_SIG * 2 <= ALL_SIG )) && continue
 					L=${L#*$'\t'}
 					if (( ! COUNTED++ )); then
 						[[ "$L" == -* ]] && WAY="its removal of" || WAY="its line"
