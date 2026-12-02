@@ -2402,7 +2402,7 @@ that a caller can dispatch on with
 .PP
 .nf
 .RS
-git\-edit: ok \(en <ref> moved <old-sha> \(-> <new-sha>[ \(en <sha>'s edits to <path> landed with <sha>[ and <n> more]][ \(en after losing the race[ twice, last] to <who>][ \(en nothing verified]
+git\-edit: ok \(en <ref> moved <old-sha> \(-> <new-sha>[ \(en <sha>'s edits to <path> landed with <sha>[ and <n> more]][ \(en <path>:<line> put back by <sha> (<subject>)[ and <n> more]][ \(en after losing the race[ twice, last] to <who>][ \(en nothing verified]
 git\-edit: ok \(en <ref> unchanged[, <why>][, nothing verified]
 git\-edit: ok \(en dry run built <new-sha> on <old-sha>, <ref> unchanged
 git\-edit: ok \(en carried <n> path(s) across <old-sha>..<new-sha>
@@ -2425,6 +2425,16 @@ that moved it meanwhile, with its move.
 A move that carried a commit's edits to another commit, the one writing those
 lines, names the first of them as rebuilt, and how many more \(em the giving
 commit no longer holds that part of its change.
+An in\-place edit whose removed lines a later commit's clean replay put back
+\(em a removal of that commit's own it lost while still adding the text, as a
+move of the lines does, in whatever file \(em
+names the first of them and how many more, a line above saying how to land
+the removal \(em committed at the tip, or folded into that commit through
+.B \-\-edits
+taking out those lines alone, never the file whole, which may hold another
+session's uncommitted edits, or that
+commit dropped where those lines are its whole change; the edit itself landed
+as asked.
 A run that lost the race and ran itself again names who moved the branch,
 the last time where it lost twice.
 .B "nothing verified"

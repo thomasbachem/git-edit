@@ -114,7 +114,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_RERERE_PRE _RERERE_SCOPE_OWNED _RERERE_STATE_FILE _RESOLVED_SHA _REWORDED_TARGET _REWORDED_TIP \
 	_REWRITES_GIT_DELIVERED _REWRITE_PAIRS _RUN_FATES _RUN_LOCK_HELD _SELF _SNAPSHOT_ERA _SNAPSHOT_RESOLVED_TREES \
 	_SNAPSHOT_STAGES _SNAPSHOT_TIP _SNAPSHOT_TREE _SQUASHED_AT _SQUASH_GROUPS _SQUASH_OWN _START_DIR _STATE_ID _STATE_OWNED _STATE_PATH _STATE_READ _STATUS_EMITTED _STOP_GONE \
-	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
+	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRAIL_PUT_BACK _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
 	_VERIFY_NO_RESUME _VERIFY_IN_PLACE _VERIFY_RAN _WAITING _WHOLE_WHAT _SLOT_NEEDED _WAIT_STOP _RERERE_SCOPE_FILE _VERIFY_LOG_HELD _SLOT_WAIT_END TZA TZB ZA ZB \
 	_COUNTERPART_BY _FOLLOW_PATS _FOLLOW_READ _FOREIGN_READ _FOREIGN_TIPS _IDENTITY_WHY _ID_FOR _ID_NEW _ID_OLD _ID_OLD_N _RUN_PREMAP _TAGS_FOLLOWED _TAGS_FOLLOWED_FOR \
 	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET \
@@ -1084,7 +1084,8 @@ USAGE () {
 	ECHO_E "\e[0;94m       passed – never an --exec, a --continue or a --text -. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       Every run ends with a status line (anchored by 'git-edit: <ok|error|conflict|paused>'):\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – <ref> moved <old-sha> → <new-sha>[ – <sha>'s edits to <path> landed with <sha>\e[0m"
-	ECHO_E "\e[0;94m                           [ and <n> more]][ – after losing the race[ twice, last] to <who>]\e[0m"
+	ECHO_E "\e[0;94m                           [ and <n> more]][ – <path>:<line> put back by <sha> (<subject>)[ and <n> more]]\e[0m"
+	ECHO_E "\e[0;94m                           [ – after losing the race[ twice, last] to <who>]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – <ref> unchanged[, <why>]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – dry run built <new-sha> on <old-sha>, <ref> unchanged\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – carried <n> path(s) across <old-sha>..<new-sha>\e[0m"
@@ -1589,7 +1590,7 @@ EMIT_STATUS () {
 	# The SHAs are the authority, not the flag – some callers pass a hardcoded `true` where a
 	# no-op rebase leaves `HEAD` put, and reporting a move there is a false success on `ok`
 	if [ "$3" = "true" ] && [ "$NEW" != "$SCRIPT_INITIAL_HEAD" ]; then
-		_EMIT_TRAILER "git-edit: ok – $REF moved $SCRIPT_INITIAL_HEAD → $NEW${_TRAIL_CARRIED:+ – $_TRAIL_CARRIED}${_RACE_NOTE:+ – $_RACE_NOTE}${UNCHECKED:+ – $UNCHECKED}"
+		_EMIT_TRAILER "git-edit: ok – $REF moved $SCRIPT_INITIAL_HEAD → $NEW${_TRAIL_CARRIED:+ – $_TRAIL_CARRIED}${_TRAIL_PUT_BACK:+ – $_TRAIL_PUT_BACK}${_RACE_NOTE:+ – $_RACE_NOTE}${UNCHECKED:+ – $UNCHECKED}"
 	else
 		_EMIT_TRAILER "git-edit: ok – $REF unchanged${4:+, $4}${UNCHECKED:+, $UNCHECKED}"
 	fi
@@ -10705,15 +10706,22 @@ _FOLD_EMPTIES () {
 }
 
 # Tells whether <replay> is <original> replayed with no resolution – each file as git's clean
-# merge of the original's change onto its parent writes it, one added or removed held alike
+# merge of the original's change onto its parent writes it, one added or removed held alike,
+# one renamed merged from its old name, as the replay's rename detection pairs the two
 _REPLAY_CLEAN () {
 	# Args: <replay> <original>
-	local R=$1 O=$2 P M OURS BASE THEIRS
+	local R=$1 O=$2 P S M OURS BASE THEIRS LINE
 	local -aU PATHS
+	local -A FROM
 	PATHS=(${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$R" 2>/dev/null)"}
 		${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$O" 2>/dev/null)"})
+	for LINE in ${(f)"$(git -c core.quotePath=false diff-tree -r -M --no-commit-id --name-status --diff-filter=R "$O" 2>/dev/null)"}; do
+		LINE=${LINE#*$'\t'}
+		FROM[${LINE#*$'\t'}]=${LINE%%$'\t'*}
+	done
 	for P in "${PATHS[@]}"; do
-		if ! git cat-file -e "$O^:$P" 2>/dev/null || ! git cat-file -e "$O:$P" 2>/dev/null || ! git cat-file -e "$R^:$P" 2>/dev/null; then
+		S=${FROM[$P]:-$P}
+		if ! git cat-file -e "$O^:$S" 2>/dev/null || ! git cat-file -e "$O:$P" 2>/dev/null || ! git cat-file -e "$R^:$S" 2>/dev/null; then
 			[ "$(git rev-parse -q --verify "$R:$P" 2>/dev/null)" = "$(git rev-parse -q --verify "$O:$P" 2>/dev/null)" ] || return 1
 			continue
 		fi
@@ -10722,7 +10730,7 @@ _REPLAY_CLEAN () {
 			OURS=$(MKTEMP_FILE git-edit-replay-ours) BASE=$(MKTEMP_FILE git-edit-replay-base) THEIRS=$(MKTEMP_FILE git-edit-replay-theirs)
 			_TEMP_FILES+=("$OURS" "$BASE" "$THEIRS")
 		fi
-		git cat-file blob "$R^:$P" >| "$OURS" && git cat-file blob "$O^:$P" >| "$BASE" && git cat-file blob "$O:$P" >| "$THEIRS" || return 1
+		git cat-file blob "$R^:$S" >| "$OURS" && git cat-file blob "$O^:$S" >| "$BASE" && git cat-file blob "$O:$P" >| "$THEIRS" || return 1
 		M=$(git merge-file -p "$OURS" "$BASE" "$THEIRS" 2>/dev/null) || return 1
 		[ "$M" = "$(git cat-file blob "$R:$P" 2>/dev/null)" ] || return 1
 	done
@@ -22015,6 +22023,7 @@ _CONTINUE_EDIT () {
 			_PRINT_SUBJECT_LINES "$STATE_TARGET" "git edit -M --text=\"…\" ${${EDITED:0:12}:-<the edited commit>}"
 		fi
 	fi
+	[ -n "$EDITED" ] && _EDIT_PUT_BACK "$STATE_TARGET" "$EDITED" "$NEW_HEAD" "$BASE" "$STATE_BRANCH"
 	# A pause outlives the run that opened it, so the name in its trailer is long
 	# gone by now – and both blocks above grow with the edit, which would bury a
 	# line printed before them – the commit as landed, where the tip holds it, its old subject named
@@ -22032,6 +22041,118 @@ _CONTINUE_EDIT () {
 
 	_CLEAR_STATE
 	PRINT_COMPLETED "$NEW_HEAD" "$STATE_BRANCH" true
+}
+
+# Names lines an in-place edit took out of <target> that a later commit's clean replay put back
+# at <new tip> – a removal of its own lost while it still adds the text, as a move does – in a line
+# and in `_TRAIL_PUT_BACK`, with the ways to land the removal, as the edit did what it asked
+_EDIT_PUT_BACK () {
+	# Args: <target> <edited> <new tip> <old tip> <branch ref>
+	local T=$1 E=$2 NEW=$3 P GONE LOST LINE SHA K O B
+	local -a HITS PAIRS
+	local -aU CS PB_PATHS
+	local -A ORIG_OF LOST_OF
+	_TRAIL_PUT_BACK=""
+	[ "$E" != "$NEW" ] || return 0
+	B=$(git rev-parse -q --verify "$T^" 2>/dev/null)
+	GONE=$(git diff -U0 --no-renames --no-ext-diff --no-textconv --no-color "$T" "$E" 2>/dev/null | \
+		LC_ALL=C awk '/^diff / { f = 0 } f && /^-/ { print substr($0, 2) } /^@@/ { f = 1 }')
+	[ -n "$GONE" ] || return 0
+	# Each commit the replay rebuilt, against the one it was rebuilt
+	# from – a replay a resolution changed being the caller's own doing
+	for LINE in ${(f)"$(git log --date=raw --format='%H %an%x01%ae%x01%ad%x01%s' ${B:+^$B} "$4" 2>/dev/null)"}; do
+		ORIG_OF[${LINE#* }]=${LINE%% *}
+	done
+	for LINE in ${(f)"$(git log --reverse --date=raw --format='%H %an%x01%ae%x01%ad%x01%s' "$E..$NEW" 2>/dev/null)"}; do
+		O=${ORIG_OF[${LINE#* }]}
+		[ -n "$O" ] && [ "$O" != "${LINE%% *}" ] && PAIRS+=("${LINE%% *} $O")
+	done
+	(( ${#PAIRS} )) || return 0
+	CS=(${=PAIRS})
+	# The edit's removed texts each diff deleted in the original and no longer, still adding it
+	# – a line each time, blank ones bar, as a move takes those along for spacing alone – read
+	# for every pair from one diff of them all, as a process per commit grows with the history
+	for LINE in ${(f)"$({ print -r -- $'\001G'; print -r -- "$GONE"; print -r -- $'\001P'; print -rl -- "${PAIRS[@]}"
+		print -r -- $'\001D'
+		print -rl -- "${CS[@]}" | git diff-tree --stdin --root -p -U0 --no-renames --no-ext-diff --no-textconv --no-color 2>/dev/null
+		} | LC_ALL=C awk '
+		$0 == "\001G" { s = 1; next }
+		$0 == "\001P" { s = 2; next }
+		$0 == "\001D" { s = 3; next }
+		s == 1 { gone[$0] = 1; next }
+		s == 2 { np++; S[np] = $1; O[np] = $2; next }
+		length($0) >= 40 && $0 ~ /^[0-9a-f]+$/ { c = $0; f = 0; next }
+		/^diff / { f = 0; next }
+		/^@@/ { f = 1; next }
+		!f { next }
+		{ t = substr($0, 2) }
+		!(t in gone) || t ~ /^[ \t\r]*$/ { next }
+		/^-/ { del[c, t]++ }
+		/^\+/ { add[c, t]++ }
+		END {
+			for (i = 1; i <= np; i++) {
+				hd = 0
+				for (t in gone) {
+					n = del[O[i], t] - del[S[i], t]
+					if (n > add[S[i], t] + 0) n = add[S[i], t] + 0
+					for (; n > 0; n--) {
+						if (!hd++) print "\001" S[i]
+						print t
+					}
+				}
+			}
+		}')"}; do
+		if [[ "$LINE" == $'\001'* ]]; then SHA=${LINE#?}; else LOST_OF[$SHA]+=${LOST_OF[$SHA]:+$'\n'}$LINE; fi
+	done
+	for LINE in "${PAIRS[@]}"; do
+		SHA=${LINE%% *} O=${LINE#* } LOST=${LOST_OF[${LINE%% *}]}
+		[ -n "$LOST" ] && _REPLAY_CLEAN "$SHA" "$O" || continue
+		# Where it adds them, the tip's lines it wrote holding one, each counted once
+		for P in ${(f)"$(git -c core.quotePath=false diff-tree --root -r --no-commit-id --name-only --no-renames --diff-filter=AM "$SHA" 2>/dev/null)"}; do
+			for LINE in ${(f)"$(git blame --porcelain "$E..$NEW" -- "$P" 2>/dev/null | LC_ALL=C awk -v want="$SHA" '
+				NR == FNR { lost[$0]++; next }
+				$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; ln = $3; next }
+				/^\t/ && sha == want && lost[substr($0, 2)] > 0 { lost[substr($0, 2)]--; print ln }' <(print -r -- "$LOST") -)"}; do
+				HITS+=("$P:$LINE $SHA")
+			done
+		done
+	done
+	(( ${#HITS} )) || return 0
+	local -a OUT
+	for LINE in "${HITS[@]}"; do
+		SHA=${LINE##* }
+		OUT+=("${LINE% *} put back by ${SHA:0:7} ($(git log -1 --format=%s "$SHA" 2>/dev/null))")
+	done
+	_TRAIL_PUT_BACK=${OUT[1]}
+	(( ${#OUT} > 1 )) && _TRAIL_PUT_BACK+=" and $(( ${#OUT} - 1 )) more"
+	SHA=${${OUT[1]#* put back by }%% *}
+	SHA=$(git rev-parse -q --verify "$SHA^{commit}" 2>/dev/null)
+	K=$(git log -1 --date=raw --format='%an%x01%ae%x01%ad%x01%s' "$SHA" 2>/dev/null)
+	# Another session's landing is never folded into or dropped, and one whose whole change is those
+	# lines, adding nothing else and removing nothing, is dropped, as a fold would leave it empty
+	local REF=$5 PEERS_READ="" HOW=fold
+	local -A PEER_KEYS
+	local -i N_ADDS
+	if [ -n "$REF" ] && _DISSOLVED_PEER "$K"; then
+		HOW=peer
+	else
+		# The lines it adds, -1 where it removes any
+		N_ADDS=$(git diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$SHA" 2>/dev/null | \
+			LC_ALL=C awk 'f && /^\+/ { a++ } f && /^-/ { r++ } /^@@/ { f = 1 } /^diff / { f = 0 } END { print (r ? -1 : a + 0) }')
+		(( N_ADDS == ${#${(@M)HITS:#* $SHA}} )) && HOW=drop
+	fi
+	case $HOW in
+		(peer) PRINT_TEXT "Lines the edit took out of %s are back at the tip – %s: to land their removal, commit it at the tip with %s, as that commit is another session's landing." 33 \
+			"${E:0:7}" "$_TRAIL_PUT_BACK" "--base=${NEW:0:7}" ;;
+		(drop) PRINT_TEXT "Lines the edit took out of %s are back at the tip – %s: to land their removal, commit it at the tip, or drop that commit, whose whole change they are ('git edit -d %s')." 33 \
+			"${E:0:7}" "$_TRAIL_PUT_BACK" "${SHA:0:7}" ;;
+		# Only those lines – the file whole would sweep in another session's uncommitted edits
+		# – each file of that commit named, top-relative, as a line holds no `:` after its number
+		(*) _AT_TOP "$STATE_MAINDIR"
+			for LINE in "${(@M)HITS:#* $SHA}"; do PB_PATHS+=("${${LINE% *}%:*}"); done
+			PRINT_TEXT "Lines the edit took out of %s are back at the tip – %s: to land their removal, commit it at the tip, or fold it into that commit with --amend-into=%s and --edits taking those lines out of %s, with enough lines around them to match once%s." 33 \
+			"${E:0:7}" "$_TRAIL_PUT_BACK" "${SHA:0:7}" "$(_ALL_PATHS -q "${PB_PATHS[@]}")" "${REPLY:+, run from $(_SHQ "$STATE_MAINDIR")}" ;;
+	esac
 }
 
 # Fills `EXTRA` with the commits on an edit's replay that it never built
