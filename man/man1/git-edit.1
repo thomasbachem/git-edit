@@ -2173,7 +2173,13 @@ Revert the last completed operation's ref move, compare\-and\-swap guarded
 (refused if the branch has moved on since). The journal is the repository's,
 so its last operation can be a parallel session's on any branch: with
 .B GIT_EDIT_ACTOR
-set, a run made under another label, or none, is refused too.
+set, a run made under another label, or none, is refused too. A placement
+flag or
+.B \-y
+beside it refuses, as it reads neither, as each does beside
+.BR \-\-status ,
+.B \-\-verify
+too.
 .IP
 Each tag the run moved under
 .B edit.followTag
