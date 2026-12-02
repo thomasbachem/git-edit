@@ -107,7 +107,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	WHOLE_TREE WORKTREE_DIR WT_DEFAULT WT_HASH WT_OURS _ACTOR _ACTOR_ID _ACTOR_MAPPED _ACTOR_NAME _AT_PROMPT _BANNER_REPO \
 	_CALLER_ENV _CALLER_GCP _CALLER_GCP_SET _CAPTURE_DIR _CAPTURE_EXEC _CAPTURE_EXEC_ARGS \
 	_CAPTURE_PINS _CAPTURE_PIN_ARGS _CAPTURE_REWRITES _CLEANUP_HOOK _COLOR _CONFIG_ADOPTED \
-	_ALONE _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_LOCK_OWN _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ \
+	_ALONE _AMBIGUOUS_CLEAR _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_LOCK_OWN _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ \
 	_LANDED_MOVE _LANDING _LAND_ALIKE _LAND_CAUGHT _LAND_FORK _LAND_FORK_HOW _LAND_GONE _LAND_HELD_FORM _LAND_OWN _LAST_ERROR _LITB _LOCK_MARK _JOURNALED_MOVE _MODE_STRAY_AT \
 	_ANCESTRY _ANCHORED _ANCHOR_INSERTS _INSERTED _MOVE_JOURNAL _MOVE_MARK _MOVING_REF _NAMED_ALONE _NAP_PID _NARROWED _RENORM_FLAGGED _STEP_FILES _STEP_HELD _STEP_TTY _TRAILER_CODE _MERGE_AHEAD_OFF _MERGES _MERGE_FILE_IDS _MISS_FILES _MISS_VERDICTS _MSG_CC _MSG_CLEANUP _MSG_PATH _MSG_PIN _MSG_TYPED _OFF _ONTO_FORK_HINT _OTHERS_RESYNCED _UNDONE_LINE _ONTO_FORK _ONTO_FORK_GUESSED _ONTO_DUPS _PAD _PAUSE_AT_START _PT_RAW _RACE_LOST _REAL_EDITOR _USAGE_POINT _TYPED_KEEP _UNWIND_PATH \
 	_REBUILT_VIA_REPLAY _RED _REFLOG_TAG _REF_STORAGE _REPLAY_FLAGS _REPLAY_PROBED _RERERE_DIR _RERERE_FORGET_RUN _RERERE_OPTOUT \
@@ -1091,6 +1091,7 @@ USAGE () {
 	ECHO_E "\e[0;94m       with the command re-pointing it. A tag edit.followTag names follows the rewrite instead.\e[0m"
 	ECHO_E "\e[0;94m       A commit staled by an earlier rewrite resolves to its current identity when one\e[0m"
 	ECHO_E "\e[0;94m       commit has the identical diff; otherwise it is refused. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
+	ECHO_E "\e[0;94m       A name reading as two commits – a tag named like a SHA prefix or a branch – refuses.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
 	ECHO_E "\e[0;94m       proven identical commit for commit. GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk.\e[0m"
 	ECHO_E "\e[0;94m       A run losing the race runs itself again on the new tip, up to twice, on the commits it named\e[0m"
@@ -2220,6 +2221,109 @@ _PEEL_SHA () {
 	# Args: <rev> <commit|tree>
 	local SHA
 	SHA=$(git rev-parse -q --verify "$1" 2>/dev/null) && git rev-parse -q --verify "$SHA^{$2}" 2>/dev/null
+}
+
+# Names `_CLEAR_UNAMBIGUOUS` found naming one object at most, which `_REFUSE_AMBIGUOUS` skips
+typeset -gA _AMBIGUOUS_CLEAR
+
+# Adds to `_AMBIGUOUS_CLEAR` each name in <rev>... that one ref or one object at most matches – two
+# git calls for them all, where `_REFUSE_AMBIGUOUS` takes a few a name, so a long list stays cheap
+_CLEAR_UNAMBIGUOUS () {
+	# Args: <rev>...
+	local V E B R
+	local -a ENDS NAMES PATS HEX GOT CAND
+	local -A COUNT
+	local -i K
+	for V in "$@"; do
+		if [[ "$V" == *..* && "$V" != *...* ]]; then ENDS=("${V%%..*}" "${V#*..}"); else ENDS=("$V"); fi
+		for E in "${ENDS[@]}"; do
+			B=${${E%%[~^:]*}%%@\{*}
+			[[ -n "$B" && "$B" != (HEAD|@|refs/*) && "$B" != *[[:space:]]* ]] || continue
+			(( ${+COUNT[$B]} )) && continue
+			COUNT[$B]=0
+			NAMES+=("$B")
+			PATS+=("refs/$B" "refs/tags/$B" "refs/heads/$B" "refs/remotes/$B")
+			[[ ${#B} -ge 4 && ${#B} -le 64 && "$B" != *[^0-9a-fA-F]* ]] && HEX+=("$B")
+		done
+	done
+	(( ${#NAMES} )) || return 0
+	# Each ref counted for every name git reads it under, as `_REFUSE_AMBIGUOUS` matches them
+	for R in ${(f)"$(git for-each-ref --format='%(refname)' "${PATS[@]}" 2>/dev/null)"}; do
+		CAND=("${R#refs/}")
+		[[ "$R" == refs/(tags|heads|remotes)/* ]] && CAND+=("${R#refs/*/}")
+		[[ "$R" == refs/remotes/*/HEAD ]] && CAND+=("${${R#refs/remotes/}%/HEAD}")
+		for B in "${CAND[@]}"; do
+			(( ${+COUNT[$B]} )) && COUNT[$B]=$(( ${COUNT[$B]} + 1 ))
+		done
+	done
+	# A prefix matching two objects is ambiguous whatever `core.disambiguate` prefers
+	if (( ${#HEX} )); then
+		GOT=("${(@f)$(print -rl -- "${HEX[@]}" | git -c core.disambiguate=none cat-file --batch-check='%(objectname)' 2>/dev/null)}")
+		for (( K = 1; K <= ${#HEX}; K++ )); do
+			case ${GOT[K]} in
+				*" missing") ;;
+				*" ambiguous") COUNT[${HEX[K]}]=$(( ${COUNT[${HEX[K]}]} + 2 )) ;;
+				*) COUNT[${HEX[K]}]=$(( ${COUNT[${HEX[K]}]} + 1 )) ;;
+			esac
+		done
+	fi
+	for B in "${NAMES[@]}"; do
+		(( ${COUNT[$B]} <= 1 )) && _AMBIGUOUS_CLEAR[$B]=1
+	done
+	return 0
+}
+
+# Refuses <rev> where a name in it reads as two commits – a tag or branch named like
+# a SHA prefix or like another ref – naming each, as git only warns and takes the ref, so
+# the run would act on a commit not meant – one reading as one commit either way passes
+_REFUSE_AMBIGUOUS () {
+	# Args: <rev> <what names it, as `--onto=`>
+	local E B R C O
+	local -a ENDS SAID
+	local -A SEEN
+	if [[ "$1" == *..* && "$1" != *...* ]]; then ENDS=("${1%%..*}" "${1#*..}"); else ENDS=("$1"); fi
+	for E in "${ENDS[@]}"; do
+		B=${${E%%[~^:]*}%%@\{*}
+		[[ -n "$B" && "$B" != (HEAD|@|refs/*) ]] || continue
+		# A whole SHA git reads as that object whatever a ref is named
+		[[ ${#B} == (40|64) && "$B" != *[^0-9a-fA-F]* ]] && continue
+		(( ${+_AMBIGUOUS_CLEAR[$B]} )) && continue
+		SEEN=() SAID=()
+		# As git looks a name up, under `refs/` and each namespace in turn
+		for R in ${(f)"$(git for-each-ref --format='%(refname)' "refs/$B" "refs/tags/$B" "refs/heads/$B" "refs/remotes/$B" 2>/dev/null)"}; do
+			[[ "$R" == (refs|refs/tags|refs/heads|refs/remotes)/"$B" || "$R" == "refs/remotes/$B/HEAD" ]] || continue
+			C=$(git rev-parse -q --verify "$R^{commit}" 2>/dev/null) || continue
+			(( ${+SEEN[$C]} )) || SEEN[$C]=1 SAID+=("$R marks ${C:0:12} ($(git log -1 --format=%s "$C" 2>/dev/null))")
+		done
+		if (( ${#B} >= 4 && ${#B} <= 64 )) && [[ "$B" != *[^0-9a-fA-F]* ]]; then
+			for O in ${(f)"$(git rev-parse --disambiguate="$B" 2>/dev/null)"}; do
+				C=$(git rev-parse -q --verify "$O^{commit}" 2>/dev/null) || continue
+				(( ${+SEEN[$C]} )) || SEEN[$C]=1 SAID+=("the SHA ${C:0:12} ($(git log -1 --format=%s "$C" 2>/dev/null))")
+			done
+		fi
+		(( ${#SEEN} > 1 )) || continue
+		PRINT_ERR "$2$B names more than one commit: ${(j:, :)SAID} – nothing was done"
+		ECHO_E "\e[0;31m  Name the one you mean in full – refs/tags/$B, refs/heads/$B or a longer SHA.\e[0m" >&2
+		exit 1
+	done
+	return 0
+}
+
+# Refuses each name the command line gives a commit by that reads as two (`_REFUSE_AMBIGUOUS`)
+# – a `--land` branch only where no branch has that name, as it then reads the branch alone
+_REFUSE_AMBIGUOUS_FLAGS () {
+	local -i I
+	local F
+	for F in MOVE AFTER BEFORE ONTO BASE AMEND_INTO SPLIT TREE LAND; do
+		local -a V=("${(@P)${:-OPT_$F}}")
+		for (( I = 2; I <= ${#V}; I += 2 )); do
+			[ "$F" = LAND ] && git show-ref --verify -q "refs/heads/${V[I]#=}" 2>/dev/null && continue
+			[ "$F" = AMEND_INTO ] && [ "${V[I]#=}" = auto ] && continue
+			_REFUSE_AMBIGUOUS "${V[I]#=}" "--${${F:l}//_/-}="
+		done
+	done
+	[ ${#OPT_SQUASH} -gt 0 ] && [ "$SQUASH_HAS_EQUALS" = true ] && [ "$TARGET" != auto ] && _REFUSE_AMBIGUOUS "$TARGET" -s=
+	return 0
 }
 
 # Resolves a commit to its current identity in `_RESOLVED_SHA`, or refuses – a miss is usually
@@ -25985,6 +26089,9 @@ _READ_RECORDS () {
 			UNPUSHED[$_u]=1
 		done
 	fi
+	# A header reading as two commits refuses as a positional name does
+	_CLEAR_UNAMBIGUOUS "${REC_REFS[@]}"
+	for raw in "${REC_REFS[@]}"; do _REFUSE_AMBIGUOUS "$raw" "Record header "; done
 	for ((i = 1; i <= n; i++)); do
 		raw="${REC_REFS[i]}"
 		# Resolve to a commit object first, as the positional path does – a `:/subject` or short ref
@@ -26581,10 +26688,26 @@ _PIN_FOR_RERUN () {
 		fi
 	done
 	[ -n "$TARGET" ] && [ "$TARGET" != auto ] && _RERUN_PINS+=(target "$(_PINNED_REV "$TARGET")")
-	# Positional args name commits but where they are paths or a command
+	# Positional args name commits but where they are paths or a command – peeled in one pass where
+	# a line carries the name whole, bar a `:/` search `^{commit}` would join and a range
 	if (( ${#OPT_COMMIT} + ${#OPT_EXEC} + ${#OPT_AMEND_INTO} + ${#OPT_SPLIT} == 0 )); then
+		local -a PLAIN GOT
+		local -A PEELED
+		PLAIN=(${@:#(--|*..*|*:*|*[[:space:]]*)})
+		if (( ${#PLAIN} )); then
+			GOT=("${(@f)$(print -rl -- "${^PLAIN[@]}^{commit}" | git cat-file --batch-check='%(objectname)' 2>/dev/null)}")
+			for (( K = 1; K <= ${#PLAIN}; K++ )); do
+				[[ ${#GOT[K]} == (40|64) && "${GOT[K]}" != *[^0-9a-f]* ]] && PEELED[${PLAIN[K]}]=${GOT[K]}
+			done
+		fi
 		for V in "$@"; do
-			[ "$V" = -- ] && _RERUN_PINS+=(pos --) || _RERUN_PINS+=(pos "$(_PINNED_REV "$V")")
+			if [ "$V" = -- ]; then
+				_RERUN_PINS+=(pos --)
+			elif (( ${+PEELED[$V]} )); then
+				_RERUN_PINS+=(pos "${PEELED[$V]}")
+			else
+				_RERUN_PINS+=(pos "$(_PINNED_REV "$V")")
+			fi
 		done
 	fi
 	(( ${#_RERUN_PINS} )) && [ "$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$SCRIPT_INITIAL_HEAD" ] && \
@@ -29302,6 +29425,7 @@ if [ ${#OPT_MOVE} -eq 0 ] && [ ${#OPT_COMMIT} -eq 0 ] && [ ${#OPT_EXEC} -eq 0 ] 
 	exit 1
 fi
 _RESOLVE_AT
+_REFUSE_AMBIGUOUS_FLAGS
 # `-e` names the default mode rather than adding one, so it pairs with `-m`
 # and `-C` as the bare form does – every other mode contradicts it
 if [ ${#OPT_EDIT} -gt 0 ] && [ ${#OPT_REWORD} -gt 0 -o ${#OPT_DROP} -gt 0 -o ${#OPT_SQUASH} -gt 0 -o ${#OPT_RESQUASH} -gt 0 -o ${#OPT_EXEC} -gt 0 -o ${#OPT_AMEND_INTO} -gt 0 -o ${#OPT_SPLIT} -gt 0 -o ${#OPT_REORDER} -gt 0 -o ${#OPT_MOVE} -gt 0 -o ${#OPT_ONTO} -gt 0 ]; then
@@ -29781,9 +29905,11 @@ if [ ${#OPT_REORDER} -gt 0 ] && (( ${#${(M)@:#*..*}} )); then
 fi
 
 # Parse/expand arguments (commits or ranges)
+_CLEAR_UNAMBIGUOUS "$@"
 for ARG in "$@"; do
 	# A `--` ahead of the commits only marks where the flags end
 	[ "$ARG" = "--" ] && continue
+	_REFUSE_AMBIGUOUS "$ARG" "<commit> "
 	# Check if the argument is a standard ".." range (excluding "..." symmetric diff)
 	if [[ "$ARG" == *".."* && "$ARG" != *"..."* ]]; then
 		local S="${${ARG%%..*}:-HEAD}"

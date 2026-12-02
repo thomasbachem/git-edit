@@ -45,6 +45,9 @@ Every ref move is an atomic compare\-and\-swap (3\-arg
 so a concurrent commit from another worktree or session is refused, never
 overwritten.
 .IP \(bu 3
+A name that reads as two commits \(em a tag named like a SHA prefix or like
+a branch \(em refuses, naming both, where git would warn and take the tag.
+.IP \(bu 3
 The plumbing modes
 .RB ( \-M ,
 .BR \-S ,
