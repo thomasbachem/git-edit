@@ -119,7 +119,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_COUNTERPART_BY _FOLLOW_PATS _FOLLOW_READ _FOREIGN_READ _FOREIGN_TIPS _IDENTITY_WHY _ID_FOR _ID_NEW _ID_OLD _ID_OLD_N _RUN_PREMAP _TAGS_FOLLOWED _TAGS_FOLLOWED_FOR \
 	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET \
 	AT AT_ALL AT_RES LATER MORE OUT PEER_AT PEERS_READ SHOWN _READ_STDIN _RERUN_ARGS _RERUN_DUE _RERUNS _GATE_GUARD _VERIFY_PASSED _VERIFY_PRIOR \
-	_RERUN_BY _RACE_NOTE _FOLD_PATHS _FOLD_WORDS
+	_RERUN_BY _RACE_NOTE _RERUN_BARRED _RERUN_PINS _RERUN_PINS_IN _RERUN_BASE _RERUN_PUT_BASE _FOLD_PATHS _FOLD_WORDS
 
 # A switch set to 0, false, no or off is off, as most tools read one
 for _V in GIT_EDIT_NO_AUTO_OPEN GIT_EDIT_NO_RERUN GIT_EDIT_NO_RESOLVE GIT_EDIT_NO_REPLAY GIT_EDIT_NO_SELF_RESOLVE GIT_EDIT_PROGRESS; do
@@ -211,7 +211,13 @@ if (( _RERUNS )) && [ -n "$GIT_EDIT_RERUN_BY" ]; then
 	(( _RERUNS > 1 )) && _RACE_NOTE="after losing the race twice, last to $GIT_EDIT_RERUN_BY" || \
 		_RACE_NOTE="after losing the race to $GIT_EDIT_RERUN_BY"
 fi
-unset GIT_EDIT_PATH GIT_EDIT_VERIFIED GIT_EDIT_RERUN_BY _V
+# The commits its lost run named, and the tip that run checked its puts and removals against
+_RERUN_PINS_IN="" _RERUN_BASE=""
+if (( _RERUNS )); then
+	_RERUN_PINS_IN=$GIT_EDIT_RERUN_PINS
+	[[ "$GIT_EDIT_RERUN_BASE" =~ '^[0-9a-f]{40,64}$' ]] && _RERUN_BASE=$GIT_EDIT_RERUN_BASE
+fi
+unset GIT_EDIT_PATH GIT_EDIT_VERIFIED GIT_EDIT_RERUN_BY GIT_EDIT_RERUN_PINS GIT_EDIT_RERUN_BASE _V
 
 # A relative `TMPDIR` taken from where the run starts – a worktree's git would resolve it in there,
 # an editor stand-in's path naming nothing, and one opening with `-` reads to `mktemp` as an option
@@ -682,6 +688,13 @@ _RACE_LOST=()
 _RERUN_DUE=""
 # Set once `--text -` reads stdin, which a re-run would find empty
 _READ_STDIN=""
+# Why a re-run can't compose what this run did – an input read from a pipe, a name no SHA pins
+_RERUN_BARRED=""
+# Each commit-naming value as `<slot> <SHA>` pairs, resolved where the run began, for its re-run
+typeset -ga _RERUN_PINS
+_RERUN_PINS=()
+# The tip a put or removal was checked against, which its re-run takes as their `--base`
+_RERUN_PUT_BASE=""
 # Set where a refusal is over the flags given, for the pointer at `-h` above its trailer
 _USAGE_POINT=""
 # A message typed in an editor and the command rerunning with it, kept where a landing refuses
@@ -1080,8 +1093,9 @@ USAGE () {
 	ECHO_E "\e[0;94m       commit has the identical diff; otherwise it is refused. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
 	ECHO_E "\e[0;94m       proven identical commit for commit. GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk.\e[0m"
-	ECHO_E "\e[0;94m       A run losing the race runs itself again on the new tip, up to twice, reusing the checks it\e[0m"
-	ECHO_E "\e[0;94m       passed – never an --exec, a --continue or a --text -. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
+	ECHO_E "\e[0;94m       A run losing the race runs itself again on the new tip, up to twice, on the commits it named\e[0m"
+	ECHO_E "\e[0;94m       and reusing the checks it passed – never an --exec, a --continue, a --text - or an input\e[0m"
+	ECHO_E "\e[0;94m       read from a pipe. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       Every run ends with a status line (anchored by 'git-edit: <ok|error|conflict|paused>'):\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – <ref> moved <old-sha> → <new-sha>[ – <sha>'s edits to <path> landed with <sha>\e[0m"
 	ECHO_E "\e[0;94m                           [ and <n> more]][ – <path>:<line> put back by <sha> (<subject>)[ and <n> more]]\e[0m"
@@ -12642,6 +12656,16 @@ _REFUSE_TAKEN_TWICE () {
 	exit 1
 }
 
+# Bars a re-run where an input's <file> reads once – a pipe, a process substitution or stdin
+# by its descriptor – which the run has drained, so the re-run would read nothing there
+_BAR_RERUN_READ () {
+	# Args: <file>
+	if [ -p "$1" ] || [[ "$1" == /dev/(fd/*|stdin) || "${1:A}" == /dev/(fd/*|stdin) || "$1" == /proc/* || "${1:A}" == /proc/* ]]; then
+		_RERUN_BARRED="an input read from a pipe"
+	fi
+	return 0
+}
+
 # Composes the tip's tree with the caller's own changes – patches, whole replacements,
 # edits replayed onto the tip's text, mode bits and removals, in that order,
 # then files taken whole – in a private index, so a peer's line in the same checkout
@@ -12681,7 +12705,9 @@ _COMPOSE_INPUTS () {
 	_OPT_VALUES OPT_PATCH
 	for SPEC in "${reply[@]}"; do
 		[ -f "$SPEC" ] || { PRINT_ERR "--patch $SPEC: no such file"; exit 1; }
-		PATCHES+=("${SPEC:A}")
+		_BAR_RERUN_READ "$SPEC"
+		# An absolute one as given, as `:A` takes macOS's `/dev/stdin` to `/dev/fd/<file name>`
+		[[ "$SPEC" == /* ]] && PATCHES+=("$SPEC") || PATCHES+=("${SPEC:A}")
 	done
 	_OPT_VALUES OPT_PUT
 	for SPEC in "${reply[@]}"; do
@@ -12706,6 +12732,7 @@ _COMPOSE_INPUTS () {
 			exit 1
 		fi
 		SRC=${SPEC[FILE+1,-1]}
+		_BAR_RERUN_READ "$SRC"
 		_INPUT_PATH --put "${SPEC[1,FILE-1]}"
 		if (( ${PUTS[(Ie)$REPLY]} )); then
 			PRINT_ERR "--put $REPLY: named twice – put it once"
@@ -12718,6 +12745,7 @@ _COMPOSE_INPUTS () {
 		SPEC=${reply[1]}
 		# Inline as `--edits "$(cat edits.json)"`, or a file – a pipe too – where only JSON quotes a path
 		if [ -r "$SPEC" ] && [ ! -d "$SPEC" ]; then
+			_BAR_RERUN_READ "$SPEC"
 			_EDITS_PARSE "$(<"$SPEC")"
 		elif [[ "${SPEC//[[:space:]]/}" == \{* && ( "$SPEC" == *\"* || "${SPEC//[[:space:]]/}" == '{}' ) ]]; then
 			_EDITS_PARSE "$SPEC"
@@ -12777,14 +12805,18 @@ _COMPOSE_INPUTS () {
 	# A put or removal replaces what the tip holds – where the caller names the commit it rests on,
 	# a path changed since refuses rather than be reverted, a rename's old path most of all,
 	# as no put check sees a path new to the tip – without one the landings below stand in for it
+	# A re-run takes the tip its lost run checked them on too – a race's winner may be no landing
+	local PUT_BASE=${EXEC_BASE:-$_RERUN_BASE} BASE_NAME="--base ${EXEC_BASE:0:9}"
+	[ -n "$EXEC_BASE" ] || BASE_NAME="${_RERUN_BASE:0:9}, the tip it was checked against before losing the race,"
+	(( ${#PUTS} + ${#RMS} )) && [ ${#OPT_BASE} -eq 0 ] && _RERUN_PUT_BASE=${_RERUN_BASE:-$WHOLE_HEAD}
 	for (( K = 1; K <= ${#PUTS} + ${#RMS}; K++ )); do
-		[ -n "$EXEC_BASE" ] || break
+		[ -n "$PUT_BASE" ] || break
 		if (( K <= ${#PUTS} )); then P=${PUTS[K]} SPEC=--put; else P=${RMS[K - ${#PUTS}]} SPEC=--rm; fi
 		TIP_AT=$(git rev-parse -q --verify "$WHOLE_HEAD:$P" 2>/dev/null)
-		BASE_AT=$(git rev-parse -q --verify "$EXEC_BASE:$P" 2>/dev/null)
+		BASE_AT=$(git rev-parse -q --verify "$PUT_BASE:$P" 2>/dev/null)
 		if [ "$BASE_AT" != "$TIP_AT" ]; then
 			_AT_TOP "$(_GIT_FACT rev-parse --show-toplevel)"
-			PRINT_ERR "$P: changed between --base ${EXEC_BASE:0:9} and the tip ${WHOLE_HEAD:0:9} (${REPLY}git log --oneline ${EXEC_BASE:0:9}..${WHOLE_HEAD:0:9} -- $(_QUOTE_PATHS "$P"))"
+			PRINT_ERR "$P: changed between $BASE_NAME and the tip ${WHOLE_HEAD:0:9} (${REPLY}git log --oneline ${PUT_BASE:0:9}..${WHOLE_HEAD:0:9} -- $(_QUOTE_PATHS "$P"))"
 			if [ $SPEC = --put ]; then
 				ECHO_E "\e[0;31m  Rebuild it from the tip – git show ${WHOLE_HEAD:0:12}:<path> plus your change – and put it again with --base=${WHOLE_HEAD:0:12}, or replay your change with --edits – or put it as it stands with that --base where taking it back is the point.\e[0m" >&2
 			else
@@ -26421,13 +26453,76 @@ _EXEC_SELF () {
 	exec env "${ENV[@]}" "${_CALLER_ENV[@]}" "${RUN[@]}" "$@"
 }
 
+# Pins each value naming a commit into `_RERUN_PINS` by its SHA now, as `HEAD~1` means another
+# commit on a re-run's tip – bar an `auto` target and a branch `--onto` names, read there anew
+# – barring the re-run where the tip moved meanwhile, as nothing pins what the run named then
+_PIN_FOR_RERUN () {
+	# Args: <positional arg>...
+	local V FLAG ARR
+	local -i K
+	_RERUN_PINS=()
+	for (( K = 2; K <= ${#OPT_MOVE}; K += 2 )); do
+		_RERUN_PINS+=(move "$(_PINNED_REV "${OPT_MOVE[K]#=}")")
+	done
+	for FLAG ARR in after OPT_AFTER before OPT_BEFORE split OPT_SPLIT tree OPT_TREE amend-into OPT_AMEND_INTO onto OPT_ONTO; do
+		V=${${(P)ARR}[2]#=}
+		[ -n "$V" ] || continue
+		[ $FLAG = amend-into ] && [ "$V" = auto ] && continue
+		[ $FLAG = onto ] && [[ "$(git rev-parse --symbolic-full-name "$V" 2>/dev/null)" == refs/(heads|remotes)/* ]] && continue
+		# A tree by its own SHA, as `HEAD^{tree}` names no commit to pin
+		if [ $FLAG = tree ]; then
+			_RERUN_PINS+=(tree "$(git rev-parse -q --verify "$V" 2>/dev/null || print -r -- "$V")")
+		else
+			_RERUN_PINS+=("$FLAG" "$(_PINNED_REV "$V")")
+		fi
+	done
+	[ -n "$TARGET" ] && [ "$TARGET" != auto ] && _RERUN_PINS+=(target "$(_PINNED_REV "$TARGET")")
+	# Positional args name commits but where they are paths or a command
+	if (( ${#OPT_COMMIT} + ${#OPT_EXEC} + ${#OPT_AMEND_INTO} + ${#OPT_SPLIT} == 0 )); then
+		for V in "$@"; do
+			[ "$V" = -- ] && _RERUN_PINS+=(pos --) || _RERUN_PINS+=(pos "$(_PINNED_REV "$V")")
+		done
+	fi
+	(( ${#_RERUN_PINS} )) && [ "$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$SCRIPT_INITIAL_HEAD" ] && \
+		_RERUN_BARRED="the tip moved as the run read the commits it names"
+	return 0
+}
+
+# Puts the commits a re-run's lost run pinned in place of the values naming them, its positional
+# args into `reply` – refusing where the two read the arguments apart, which no re-run should
+_APPLY_RERUN_PINS () {
+	# Args: <positional arg>...
+	local -a PINS=("${(@Q)${(z)_RERUN_PINS_IN}}") POS
+	local S V
+	local -i M=0
+	for S V in "${PINS[@]}"; do
+		case $S in
+			move)       M+=1 && OPT_MOVE[2*M]=$V ;;
+			after)      OPT_AFTER[2]=$V ;;
+			before)     OPT_BEFORE[2]=$V ;;
+			split)      OPT_SPLIT[2]=$V ;;
+			tree)       OPT_TREE[2]=$V ;;
+			amend-into) OPT_AMEND_INTO[2]=$V ;;
+			onto)       OPT_ONTO[2]=$V ;;
+			target)     TARGET=$V ;;
+			pos)        POS+=("$V") ;;
+		esac
+	done
+	reply=("$@")
+	(( ${#POS} )) && reply=("${POS[@]}")
+	if (( M * 2 != ${#OPT_MOVE} || ${#reply} != $# )); then
+		PRINT_ERR "The re-run read its arguments apart from the run that lost the race – nothing was applied, so run it again"
+		exit 1
+	fi
+}
+
 # Hands a race lost on <ref> to a fresh run the exit trap starts once it cleaned up, at most twice,
-# where that run composes it all again: Nothing applied, no pause, stdin, typed message or `--exec`
-# – failing otherwise, the trailer then naming the rerun a caller reading it alone would miss
+# where that run composes it all again: nothing applied, no pause, stdin, typed message, `--exec`
+# or `_RERUN_BARRED` – failing otherwise, the trailer then naming the rerun a caller would miss
 _RERUN_LOST () {
 	# Args: <ref> [<message typed in an editor>]
 	local NOW TRIES=""
-	if [ -z "$GIT_EDIT_NO_RERUN$2${_TYPED_KEEP[1]}$_READ_STDIN$_STATE_OWNED$_LANDED_MOVE$_DEFERRED_SIGNAL" ] && (( _RERUNS < 2 )) && \
+	if [ -z "$GIT_EDIT_NO_RERUN$2${_TYPED_KEEP[1]}$_READ_STDIN$_RERUN_BARRED$_STATE_OWNED$_LANDED_MOVE$_DEFERRED_SIGNAL" ] && (( _RERUNS < 2 )) && \
 	   (( ${#_TODO} + ${#OPT_EXEC} + ${#OPT_CONTINUE} + ${#OPT_SKIP} == 0 )); then
 		_RERUN_DUE=$(( _RERUNS + 1 ))
 		NOW=$(git rev-parse -q --verify "$1" 2>/dev/null)
@@ -26475,7 +26570,8 @@ _RERUN_EXEC () {
 	if (( ${#_VERIFY_PASSED} )) && VF=$(MKTEMP_FILE git-edit-verified 2>/dev/null); then
 		print -rl -- "${_VERIFY_PASSED[@]}" >"$VF" || VF=""
 	fi
-	_EXEC_SELF "GIT_EDIT_RERUNS=$_RERUN_DUE" ${VF:+"GIT_EDIT_VERIFIED=$VF"} "GIT_EDIT_RERUN_BY=$_RERUN_BY" -- "${_RERUN_ARGS[@]}"
+	_EXEC_SELF "GIT_EDIT_RERUNS=$_RERUN_DUE" ${VF:+"GIT_EDIT_VERIFIED=$VF"} "GIT_EDIT_RERUN_BY=$_RERUN_BY" \
+		"GIT_EDIT_RERUN_PINS=${(j: :)${(@qq)_RERUN_PINS}}" ${_RERUN_PUT_BASE:+"GIT_EDIT_RERUN_BASE=$_RERUN_PUT_BASE"} -- "${_RERUN_ARGS[@]}"
 }
 
 # Ends a run at the pause it recorded – a caller resumes with `--continue`, so the run
@@ -27997,6 +28093,8 @@ _PIN_RECORDS () {
 	_READ_RECORDS "$(git rev-parse HEAD)"
 	for (( I = 1; I <= ${#TEXT}; I++ )); do
 		[[ "${TEXT[I]}" == '--- '* ]] || continue
+		# A name other than a SHA may mean another commit on a re-run's tip, which reads the text again
+		[[ "${TEXT[I]#--- }" =~ '^[0-9a-fA-F]{4,64}[[:space:]]*$' ]] || _RERUN_BARRED="a record names its commit by a name"
 		TEXT[I]="--- ${REC_SHAS[++K]}"
 	done
 	RAW_TEXT_VALUE=${(F)TEXT}
@@ -29027,6 +29125,13 @@ if [ ${#OPT_SQUASH} -gt 0 ]; then
 		fi
 	fi
 fi
+
+# A re-run takes the commits its lost run named, by SHA – then pins its own for the next
+if [ -n "$_RERUN_PINS_IN" ]; then
+	_APPLY_RERUN_PINS "$@"
+	set -- "${reply[@]}"
+fi
+[ -n "$GIT_EDIT_NO_RERUN" ] || _PIN_FOR_RERUN "$@"
 
 # Conflict checks
 if [ ${#OPT_MESSAGE} -gt 0 -a ${#OPT_DROP} -gt 0 ]; then

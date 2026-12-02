@@ -1580,7 +1580,7 @@ or
 which requires it (skips the editor).
 .B \-\-text \-
 reads it from standard input, which a run losing the race can't read again,
-so it refuses rather than rerun. With
+so it refuses rather than rerun \(em as does an input read from a pipe. With
 .BR \-\-amend\-into
 it goes up front, not on
 .BR \-\-continue :
@@ -1783,7 +1783,9 @@ or
 .BR \-\-amend\-into ,
 replace \fIpath\fR with \fIfile\fR's content, checked against
 .B \-\-base
-where given, else against other callers' landings. A link put onto a link
+where given, else against other callers' landings \(em a re\-run after a lost
+race also against the tip its lost run checked it against, as the winner may
+be no landing. A link put onto a link
 stays one; elsewhere its content is read through, and a file put onto a link
 is a type change
 .B \-\-allow\-mode\-change
@@ -3068,13 +3070,27 @@ branch: a git\-edit run by its operation and
 label, or a commit outside git\-edit. The run then runs itself again on the
 new tip, up to twice, naming each loss and re\-run as it goes and ending in
 one trailer \(em wherever a fresh run composes it all again from the same
-arguments: nothing applied, no pause taken up, and no message typed or read
-from standard input, so never an
+arguments: nothing applied, no pause taken up, no message typed or read
+from standard input and no input read from a pipe, so never an
 .BR \-\-exec ,
 a
 .B \-\-continue
 or a
 .BR "\-\-text \-" .
+It acts on the commits the lost run named, by the SHAs they had as that run
+began, as a name like
+.B HEAD~1
+means another commit on the new tip \(em a run whose records name a commit
+other than by SHA, or that read the names as the tip moved, refuses at its
+loss instead. A
+.B \-\-put
+or
+.B \-\-rm
+is checked against the tip the lost run checked it against too. An
+.B auto
+target and a branch
+.B \-\-onto
+names are read on the new tip.
 A re\-run takes over each check its lost run passed on a commit it rebuilds
 alike \(em the same tree, parents' trees, author and message under the same
 command \(em and its verification line counts them.
