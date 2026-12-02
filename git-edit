@@ -13251,6 +13251,42 @@ _EDITS_MISS_LANDING () {
 	[ -z "$SHARED" ]
 }
 
+# Succeeds where <ours>, its edits meeting some of a landing's changed lines, leaves others the
+# tip still carries as before it – a stale file editing one landed line lacks the rest – read
+# in spans of <before>, an insertion met by a rewrite reaching its gap, as `_LANDING_TOUCHED` does
+_LANDING_UNMET () {
+	# Args: <ours blob> <before blob> <after blob> <tip blob>
+	local O B A T OUT=""
+	local -x LANDED OURS
+	O=$(MKTEMP_FILE git-edit-ours) B=$(MKTEMP_FILE git-edit-base) A=$(MKTEMP_FILE git-edit-theirs) T=$(MKTEMP_FILE git-edit-tip)
+	_TEMP_FILES+=("$O" "$B" "$A" "$T")
+	if git cat-file blob "$1" > "$O" && git cat-file blob "$2" > "$B" && git cat-file blob "$3" > "$A" && \
+		git cat-file blob "$4" > "$T"; then
+		LANDED=$(_CHANGED_SPANS "$B" "$A") OURS=$(_CHANGED_SPANS "$B" "$O")
+		OUT=$(_CHANGED_SPANS "$B" "$T" | LC_ALL=C awk '
+			function meets(a1, a2, b1, b2) {
+				if (a1 == a2 && a1 % 2 && b1 % 2 == 0) { b1--; b2++ }
+				return b1 <= a2 && a1 <= b2
+			}
+			BEGIN {
+				n = split(ENVIRON["LANDED"], F, /[ \n]+/)
+				for (i = 1; i < n; i += 2) { LS[++nl] = F[i] + 0; LE[nl] = F[i + 1] + 0 }
+				n = split(ENVIRON["OURS"], F, /[ \n]+/)
+				for (i = 1; i < n; i += 2) { OS[++no] = F[i] + 0; OE[no] = F[i + 1] + 0 }
+			}
+			NF { for (i = 1; i <= nl; i++) if (meets(LS[i], LE[i], $1 + 0, $2 + 0)) HELD[i] = 1 }
+			END {
+				for (i = 1; i <= nl; i++) {
+					if (!(i in HELD)) continue
+					for (j = 1; j <= no && !meets(LS[i], LE[i], OS[j], OE[j]); j++);
+					if (j > no) { print "unmet"; exit }
+				}
+			}')
+	fi
+	rm -f "$O" "$B" "$A" "$T"
+	[ -n "$OUT" ]
+}
+
 # Succeeds where merging a landing into <ours> comes out clean, adding nothing but blocks
 # the landing added, each beside a copy of itself, which <ours> holds as often as <after> does
 # – edits next to a landed block can diff as rewriting its lines, so the merge adds it a second time
@@ -13935,8 +13971,9 @@ _GUARD_WHOLE_LANDINGS () {
 						fi
 						# The record's own merge wherever it matches – a carry conflicts as that sync did,
 						# edits beside the landing's lines too – but for staging apart from the checkout
-						# file, which the staging's own remedies rebuild
-						if ! _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER"; then
+						# file, which the staging's own remedies rebuild – edits on some landed lines speaking
+						# for those alone, as a stale file editing one lacks the rest
+						if ! _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER" && ! _LANDING_UNMET "$O" "$BEFORE" "${LM[4]#-}" "$TIP"; then
 							[ -n "$UB" ] && _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER" "$UB" || continue
 							KIND=unbrought UNB_AT[$P]=${R[1]}
 						elif [ -n "$UB" ] && { [ "$_WHOLE_WHAT" != "Folded as staged" ] || \
