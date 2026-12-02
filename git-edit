@@ -16735,8 +16735,9 @@ _MOVE_FILE_PLAN () {
 		(( NC )) && NEWL=("${(@)_MV_T[N,N+NC-1]}")
 		# To the commit that wrote its lines – one mixing them with older ones while they
 		# are at least half of those it replaces – recorded with as much of stage 1 around it
-		# as makes its old text occur once there, none of it lines the stop's commit changes,
-		# while inserted lines stay with the stop's commit, between two of those too
+		# as makes its old text occur once there and its new text once in stage 3, the landing
+		# taking it back by that – none of it lines the stop's commit changes, while inserted
+		# lines stay with the stop's commit, between two of those too
 		if (( AC && K && 2 * K >= AC )); then
 			# A line both commits edited in place, at words apart, holds an edit of the stop's
 			# commit's own that a carry would take from it – left to the hand instead
@@ -16771,18 +16772,18 @@ _MOVE_FILE_PLAN () {
 			X=$(( AC ? A : A + 1 )) Y=$(( AC ? A + AC : A + 1 ))
 			LO=X HI=$(( Y - 1 ))
 			for (( EXT = 0; EXT <= 3; EXT++ )); do
-				OLDL=()
+				OLDL=() NEWL=()
 				(( LO <= HI )) && OLDL=("${(@)_MV_B[LO,HI]}")
-				(( ${#OLDL} )) && _MOVE_COUNT _MV_B OLDL && (( REPLY == 1 )) && break
+				(( X > LO )) && NEWL+=("${(@)_MV_B[LO,X-1]}")
+				(( NC )) && NEWL+=("${(@)_MV_T[N,N+NC-1]}")
+				(( HI >= Y )) && NEWL+=("${(@)_MV_B[Y,HI]}")
+				(( ${#OLDL} && ${#NEWL} )) && _MOVE_COUNT _MV_B OLDL && (( REPLY == 1 )) && \
+					_MOVE_COUNT _MV_T NEWL && (( REPLY == 1 )) && break
 				OLDL=()
 				(( LO > 1 )) && ! _MOVE_IN_HUNKS $(( LO - 1 )) "${HT[@]}" && LO+=-1
 				(( HI < NB )) && ! _MOVE_IN_HUNKS $(( HI + 1 )) "${HT[@]}" && HI+=1
 			done
 			(( ${#OLDL} )) || { REPLY="its change at line $A finds no text occurring once to carry it by"; return 1; }
-			NEWL=()
-			(( X > LO )) && NEWL+=("${(@)_MV_B[LO,X-1]}")
-			(( NC )) && NEWL+=("${(@)_MV_T[N,N+NC-1]}")
-			(( HI >= Y )) && NEWL+=("${(@)_MV_B[Y,HI]}")
 			CARRY_TO+=("${OWNS[1]}") CARRY_PATH+=("$P") CARRY_KIND+=(lines)
 			CARRY_OLD+=("${(pj:\n:)OLDL}") CARRY_NOLD+=(${#OLDL}) CARRY_NEW+=("${(pj:\n:)NEWL}") CARRY_NNEW+=(${#NEWL})
 			CARRY_MIX+=("$(( AC - K )) $K $A")
