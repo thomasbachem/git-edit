@@ -13294,7 +13294,7 @@ _MERGE_DOUBLES_LANDING () {
 	# Args: <ours blob> <before blob> <after blob> – 2 where <ours> holds its own version
 	#       of any block the merge adds instead, edited or stale alike, which merging doubles,
 	#       whatever else it adds – a copy lacking a line beside it too, and one held elsewhere,
-	#       moved or grown, which content can't tell from a snippet used twice
+	#       moved, grown, re-indented or a line off – content can't tell it from a snippet used twice
 	local O B A M LANDING ADDED KEPT OUT=""
 	local -i DRC
 	O=$(MKTEMP_FILE git-edit-ours) B=$(MKTEMP_FILE git-edit-base) A=$(MKTEMP_FILE git-edit-theirs)
@@ -13325,7 +13325,7 @@ _MERGE_DOUBLES_LANDING () {
 				# Kept as strings, as two lines reading as numbers compare by value – `1` and `1.0` alike
 				FILENAME == ARGV[3] { o[++no] = $0 ""; next }
 				FILENAME == ARGV[4] { m[++nm] = $0 ""; next }
-				FILENAME == ARGV[5] { before[$0 ""] = 1; next }
+				FILENAME == ARGV[5] { before[$0 ""] = 1; bbefore[bare($0)] = 1; next }
 				FILENAME == ARGV[6] { a[++na] = $0 ""; next }
 				# The hunks from <after> to <ours>, each its lines on both sides and those it writes
 				/^@@ -/ {
@@ -13459,29 +13459,77 @@ _MERGE_DOUBLES_LANDING () {
 					return near
 				}
 				# Tells whether <ours> holds, as often as <after> holds them, the <k> lines the merge added at
-				# any of its lines <lo> to <hi> – in order within twice their length, blank edge lines aside,
-				# three the before lacked among them
-				function far(lo, hi, k,   j, s, t, i, n, c, L) {
+				# any of its lines <lo> to <hi> – blank edge lines aside, three the before lacked among them,
+				# bar their indentation, which a block moved and indented anew keeps
+				function far(lo, hi, k,   j, s, t, i, n, c, e, L) {
 					for (j = lo; j <= hi; j++) {
 						for (s = j; s < j + k && m[s] ~ /^[ \t\r]*$/; s++);
 						for (t = j + k - 1; t > s && m[t] ~ /^[ \t\r]*$/; t--);
 						split("", L); n = c = 0
-						for (i = s; i <= t && i < j + k; i++) { L[1, ++n] = m[i]; if (!(m[i] in before)) c++ }
+						for (i = s; i <= t && i < j + k; i++) { L[1, ++n] = m[i]; if (!(bare(m[i]) in bbefore)) c++ }
 						if (c < 3) continue
-						c = count(a, na, L, 1, n)
-						if (c && within(o, no, L, n, 2 * n) >= c) return 1
+						# Whole copies against those <after> holds, versions against its versions – one differing
+						# may be the twin of another block it landed – <ours> first, as a block it lacks then costs
+						# no scan of <after>, where a line every block shares has each look at all the others
+						if ((c = copies("o", L, n, 1)) && (e = count(a, na, L, 1, n)) && c >= e) return 1
+						if ((c = copies("o", L, n)) && (e = copies("a", L, n)) && c >= e) return 1
 					}
 					return 0
 				}
-				# Counts the stretches of <F>, each at most <w> lines, holding the <n> lines of <L> in order
-				function within(F, nf, L, n, w,   t, i, q, c) {
-					for (t = 1; t <= nf; t++) {
-						if (F[t] != L[1, 1]) continue
-						i = 2
-						for (q = t + 1; i <= n && q < t + w && q <= nf; q++) if (F[q] == L[1, i]) i++
-						if (i > n) { c++; t = q - 1 }
+				# <l> without its indentation and trailing blanks
+				function bare(l) {
+					sub(/^[ \t\r]+/, "", l); sub(/[ \t\r]+$/, "", l)
+					return l
+				}
+				# Counts the stretches of <f> – "o" for <ours>, "a" for <after> – holding
+				# a version of the <n> lines of <L>, as `stretch` reads one, found from the two
+				# lines the before lacked that <f> holds fewest of, as one may be the edit
+				function copies(f, L, n, exact,   i, r, x, sc, a1, a2, s1, s2, q, p, c, last, best, LB, LN) {
+					# Each line indexed by its bare text once, so a block <f> lacks costs no scan
+					if (!(f in FN)) {
+						FN[f] = f == "o" ? no : na
+						for (i = 1; i <= FN[f]; i++) { r = bare(f == "o" ? o[i] : a[i]); FB[f, i] = r; FC[f, r]++; FP[f, r, FC[f, r]] = i }
 					}
-					return c + 0
+					for (i = 1; i <= n; i++) { LB[i] = bare(L[1, i]); LN[LB[i]]++ }
+					# Lines <L> holds once first, then the fewest in <f>
+					for (i = 1; i <= n; i++) {
+						r = LB[i]
+						if (r == "" || (r in bbefore) || !((f, r) in FC)) continue
+						sc = FC[f, r] + (LN[r] > 1 ? FN[f] + 1 : 0)
+						if (!a1 || sc < s1) { a2 = a1; s2 = s1; a1 = i; s1 = sc }
+						else if (!a2 || sc < s2) { a2 = i; s2 = sc }
+					}
+					for (x = a1; x; x = x == a1 ? a2 : 0) {
+						r = LB[x]; c = last = 0
+						for (q = 1; q <= FC[f, r]; q++) {
+							p = FP[f, r, q]
+							if (p > last && (p = stretch(f, LB, n, x, p, exact))) { c++; last = p }
+						}
+						if (c > best) best = c
+					}
+					return best + 0
+				}
+				# Tells the last line of the version of bare lines <LB> in <f> with line <x> at its line <p>,
+				# 0 for none – in order bar blank ones within twice their <n>, three the before lacked kept,
+				# one edited in one place where it stood or gone at most, a comment it lacks say, bar <exact>
+				function stretch(f, LB, n, x, p, exact,   d, i, q, e, r, sl, miss, kept, kd, KD) {
+					sl = n; kept = kd = 1; KD[LB[x]] = 1
+					for (d = -1; d <= 1; d += 2) {
+						q = p
+						for (i = x + d; i >= 1 && i <= n; i += d) {
+							r = LB[i]
+							if (r == "") continue
+							# As it is, past lines of its own, else edited right there
+							for (e = q + d; e >= 1 && e <= FN[f] && (e - q) * d <= sl + 1 && FB[f, e] != r; e += d);
+							if (e >= 1 && e <= FN[f] && (e - q) * d <= sl + 1) { sl -= (e - q) * d - 1; q = e }
+							else if (exact || miss++) return 0
+							else if (q + d >= 1 && q + d <= FN[f] && FB[f, q + d] != "" && alike(r, FB[f, q + d])) q += d
+							else continue
+							if (!(r in bbefore)) { kept++; if (!(r in KD)) { KD[r] = 1; kd++ } }
+						}
+					}
+					# Each line counted once where one differs – a block of repeats holds little to tell it by
+					return (miss ? kd : kept) >= 3 ? q : 0
 				}
 				END {
 					if (!g) exit
