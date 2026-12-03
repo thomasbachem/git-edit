@@ -10689,13 +10689,16 @@ _COPY_PREDATES () {
 # leave it empty – the copy holding whole each file's change reverted at the tip, a mode too
 _FOLD_EMPTIES () {
 	# Args: <commit> <tip> <tree>
-	local C=$1 TIP=$2 T=$3 P M F LINE
-	local -a FS MODES
+	local C=$1 TIP=$2 T=$3 P M F
+	local -i I
+	local -a FS MODES Z
 	local -A TREE_ENT
 	for F in 1 2 3; do FS+=("$(MKTEMP_FILE git-edit-empties)"); done
 	_TEMP_FILES+=("${FS[@]}")
-	for LINE in ${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --no-renames "$C" 2>/dev/null)"}; do
-		P=${LINE#*$'\t'} MODES=(${=${LINE#:}})
+	# NUL-split, each entry's modes then its path – a line C-quotes a name with a quote or backslash
+	Z=(${(0)"$(git diff-tree -z -r --no-commit-id --no-renames "$C" 2>/dev/null)"})
+	for (( I = 1; I < ${#Z}; I += 2 )); do
+		P=${Z[I+1]} MODES=(${=${Z[I]#:}})
 		# A mode it flips is its change too, taken back only where the copy flips it back
 		if [ "${MODES[1]}" != "${MODES[2]}" ]; then
 			_TREE_ENTRIES "$T" "$P"
@@ -10717,15 +10720,16 @@ _FOLD_EMPTIES () {
 # one renamed merged from its old name, as the replay's rename detection pairs the two
 _REPLAY_CLEAN () {
 	# Args: <replay> <original>
-	local R=$1 O=$2 P S M OURS BASE THEIRS LINE
+	local R=$1 O=$2 P S M OURS BASE THEIRS
+	local -i I
 	local -aU PATHS
+	local -a Z
 	local -A FROM
-	PATHS=(${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$R" 2>/dev/null)"}
-		${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$O" 2>/dev/null)"})
-	for LINE in ${(f)"$(git -c core.quotePath=false diff-tree -r -M --no-commit-id --name-status --diff-filter=R "$O" 2>/dev/null)"}; do
-		LINE=${LINE#*$'\t'}
-		FROM[${LINE#*$'\t'}]=${LINE%%$'\t'*}
-	done
+	# NUL-split, as a line C-quotes a name with a quote or backslash – a rename as status, old, new
+	PATHS=(${(0)"$(git diff-tree -z -r --no-commit-id --name-only --no-renames "$R" 2>/dev/null)"}
+		${(0)"$(git diff-tree -z -r --no-commit-id --name-only --no-renames "$O" 2>/dev/null)"})
+	Z=(${(0)"$(git diff-tree -z -r -M --no-commit-id --name-status --diff-filter=R "$O" 2>/dev/null)"})
+	for (( I = 1; I + 2 <= ${#Z}; I += 3 )); do FROM[${Z[I+2]}]=${Z[I+1]}; done
 	for P in "${PATHS[@]}"; do
 		S=${FROM[$P]:-$P}
 		if ! git cat-file -e "$O^:$S" 2>/dev/null || ! git cat-file -e "$O:$P" 2>/dev/null || ! git cat-file -e "$R^:$S" 2>/dev/null; then
@@ -22115,7 +22119,7 @@ _EDIT_PUT_BACK () {
 		SHA=${LINE%% *} O=${LINE#* } LOST=${LOST_OF[${LINE%% *}]}
 		[ -n "$LOST" ] && _REPLAY_CLEAN "$SHA" "$O" || continue
 		# Where it adds them, the tip's lines it wrote holding one, each counted once
-		for P in ${(f)"$(git -c core.quotePath=false diff-tree --root -r --no-commit-id --name-only --no-renames --diff-filter=AM "$SHA" 2>/dev/null)"}; do
+		for P in ${(0)"$(git diff-tree -z --root -r --no-commit-id --name-only --no-renames --diff-filter=AM "$SHA" 2>/dev/null)"}; do
 			for LINE in ${(f)"$(git blame --porcelain "$E..$NEW" -- "$P" 2>/dev/null | LC_ALL=C awk -v want="$SHA" '
 				NR == FNR { lost[$0]++; next }
 				$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; ln = $3; next }
@@ -22875,8 +22879,11 @@ _SAME_TREE () {
 # Prints the paths two trees differ in, one per line and unquoted, gitlinks included
 # whatever the caller's config ignores – what a refusal over a changed tree names
 _TREE_CHANGES () {
-	# Args: <commit or tree> <commit or tree>
-	git -c core.quotePath=false diff-tree -r --name-only --no-renames --ignore-submodules=none "$1" "$2" 2>/dev/null
+	# Args: <commit or tree> <commit or tree> – read NUL-split, as a line C-quotes a quote or backslash
+	local -a Z
+	Z=(${(0)"$(git diff-tree -z -r --name-only --no-renames --ignore-submodules=none "$1" "$2" 2>/dev/null)"})
+	(( ${#Z} )) && print -rl -- "${Z[@]}"
+	return 0
 }
 
 # Prints when a rewrite left the tip tree byte-identical to the pre-op tip – the strongest
