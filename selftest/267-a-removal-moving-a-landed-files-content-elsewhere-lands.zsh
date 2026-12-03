@@ -31,7 +31,7 @@ print -l '/*' "$RV_OLD" '*/' "${RV_BODY[@]}" "${RV_MORE[@]}" > ipc.js
 _ST_RUN --commit --text "RV moved stale" --rm senders.js -- ipc.js
 _ST_EQ "one whose content moved without the landed line refuses" "$RC:$(git rev-parse HEAD)" "1:$RV_T"
 _ST_OUT_HAS "naming the file it removes" "senders.js – rv-peer's commit run .*which edited it"
-_ST_OUT_HAS "and the remedy for a move" "Where the content of senders.js moved, carry what landed on it"
+_ST_OUT_HAS "and the remedy for a move" "Where the content of senders.js moved, look at the file it went to: .* else carry what landed on it"
 rm senders.js
 _ST_RUN --commit --text "RV moved stale whole" -- senders.js ipc.js
 _ST_OUT_HAS "as files taken whole name it" "Where the content of senders.js moved"
@@ -111,7 +111,7 @@ _RV_NEW rv12
 print -l '/*' "$RV_NEW" ' */' "${RV_BODY[@]}" "${RV_MORE[@]}" > ipc.js
 _ST_RUN --commit --text "RV12 moved" --rm senders.js -- ipc.js
 _ST_EQ "a move editing a line beside the landed one refuses" "$RC:$(git rev-parse HEAD)" "1:$RV_T"
-_ST_OUT_HAS "naming the lines beside it in the remedy" "into the file it went to, beside the same lines"
+_ST_OUT_HAS "naming the lines beside it in the remedy" "into that file, beside the same lines"
 # Nor the removal of an empty file the landing added, a binary it cut from or a submodule it bumped
 _ST_PZ_NEW rv13
 printf 'x\0\nb\nc\n' > bin.dat && git add bin.dat && git commit -qm "RV13 base"

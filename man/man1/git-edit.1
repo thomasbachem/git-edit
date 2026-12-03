@@ -1343,7 +1343,13 @@ elsewhere, though not back to a name that run took away, nor for an empty
 file, a binary or a submodule, which have no lines to move. The refusal
 names the run and the remedy, its closing line each run's label and range, the
 .B \-\-base
-opt\-out above the remedy.
+opt\-out above the remedy. A move of what the tip holds can read as taking it
+back too, a line it joins pairing with another as a removed copy did, so the
+remedy for a move names
+.B \-\-base
+where the file the content went to holds the tip's copy with only the
+caller's own edits on it, restoring none of what that run replaced, and
+otherwise carrying what landed into that file.
 .IP
 For edits, the remedy is
 .B "git edit \-\-carry=<old tip>"
@@ -1366,7 +1372,14 @@ Where the caller's own file stands in place of one the run added, it is
 moving that file aside or merging it by hand. For the bit, it is a
 .BR chmod .
 A file the run removed, or renamed to a path a later run removed, is to be
-left out.
+left out. For
+.B \-\-edits
+and
+.BR \-\-patch ,
+which compose on the tip, so a carry changes nothing they read, it is
+.B \-\-base
+where they change what landed rather than restore what it replaced, else
+building them again from the tip's copy.
 .IP
 Runs under the caller's own label never count; for an unlabeled caller, that
 is every unlabeled one. Nor do edits made on the landed lines themselves
@@ -1374,7 +1387,16 @@ afterwards \(em a block it inserted read as edited where the file holds each of
 its lines, as landed or changed in one place, or most as they landed where the
 inputs composed it \(em though only for those lines: a file leaving others the
 tip still carries as they were before that run, as a stale file editing one
-landed line does, lacks those. Nor are they in a file that run's sync left on a
+landed line does, lacks those. Edits made on top of what landed can read so
+too, a line of the file's own equal to one that run replaced standing beside
+the landed ones, so the refusal names the
+.B git diff
+against the tip \(em one against that run's tip shows later runs' changes too \(em
+and
+.B \-\-base
+where it shows only the caller's own edits, restoring none of what that run
+replaced \(em a carry leaves the lines both changed to merge by hand, a put
+is compared with the tip's copy. Nor are they in a file that run's sync left on a
 conflict. There the edits predate it, and take it back until the file holds
 what landed or its owner changed the conflicting lines since, the rest held.
 The refusal names the
@@ -1854,7 +1876,9 @@ or a fold of what is staged, and beside any input \(em
 built from: a path changed between it and the tip refuses, in place of the
 check against other callers' landings, and the tip's own SHA takes a landing
 back on purpose, as for a fold of a bare
-.BR \-\-tree .
+.BR \-\-tree ,
+or lets through edits made on top of one that the check reads as lacking
+some of it.
 A
 .B \-\-tree
 commit composed on the tip applies to the tip itself, so

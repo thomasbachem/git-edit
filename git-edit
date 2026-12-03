@@ -13738,8 +13738,7 @@ _GUARD_WHOLE_LANDINGS () {
 	local OLDEST_OLD=""
 	local -a J MOVES CHANGED QUERIES ANSWERS HITS HIT_PATHS M RESTORE REMOVED EDITED RF RT RENAMED LIVE RAW LM OWN
 	local -a CHMOD_X CHMOD_NX CARRIED RENAMED_DST UNB R REWRITTEN DROPS TIPS MQ DOUBLED ADDS MOVE_HITS BINARY UNSEEN
-	local KIND BMODE AMODE HIT B L FROM UB UB_READ="" FIRST_OLD="" GAINED="" GAINED_READ="" MOVE_HIT="" CO_FILE MARK="" MARK_READ=""
-	local -i FIRST_K=0
+	local KIND BMODE AMODE HIT B L FROM UB UB_READ="" GAINED="" GAINED_READ="" MOVE_HIT="" CO_FILE MARK="" MARK_READ="" MEETS
 	# The paths a run's sync left unbrought, read where a merge first conflicts
 	# – and those of a rewritten landing whose merge into the file conflicts
 	local -A UNBROUGHT UNB_AT REWRITE_CLASH
@@ -13750,6 +13749,9 @@ _GUARD_WHOLE_LANDINGS () {
 	local -A MODE_OF RENAMED_TO RENAMES_OF IS_CHANGED LANDED AWAY NAME_THEN NAME_WAS ST_BASE ST_THEIRS ST_FROM ABOVE
 	# Each carried path whose merge of what landed came out clean – the carry's would too
 	local -A CLEAN
+	# Each carried path editing some landed lines and read as lacking others, by the landing's tip
+	# – edits made on top of what landed can read so too, as a stale file's do
+	local -A UNMET_AT
 	# Each landing a hit takes back, by the label and range the trailer names, and its paths
 	local -a LANDS
 	local -A LAND_PATHS
@@ -13943,7 +13945,7 @@ _GUARD_WHOLE_LANDINGS () {
 			fi
 			# Each kind takes its own remedy – a merge carries only edits made beside a landing
 			# (or across its rename), while a file still as before it or one it added is restored whole
-			GONE="" HIT="" FROM=$P MCLEAN="" MOVE_HIT=""
+			GONE="" HIT="" FROM=$P MCLEAN="" MOVE_HIT="" MEETS=""
 			# A file this commit renames answers with its new name's content where the landing
 			# changed it under the old one, or added it there and the new name holds most of it
 			# – unless the landing took that name away, which renaming back to takes its rename back
@@ -14048,7 +14050,7 @@ _GUARD_WHOLE_LANDINGS () {
 						# edits beside the landing's lines too – but for staging apart from the checkout
 						# file, which the staging's own remedies rebuild – edits on some landed lines speaking
 						# for those alone, as a stale file editing one lacks the rest
-						if ! _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER" && ! _LANDING_UNMET "$O" "$BEFORE" "${LM[4]#-}" "$TIP"; then
+						if ! _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER" && { MEETS=1; ! _LANDING_UNMET "$O" "$BEFORE" "${LM[4]#-}" "$TIP"; }; then
 							[ -n "$UB" ] && _EDITS_MISS_LANDING "$O" "$BEFORE" "$AFTER" "$UB" || continue
 							KIND=unbrought UNB_AT[$P]=${R[1]}
 						elif [ -n "$UB" ] && { [ "$_WHOLE_WHAT" != "Folded as staged" ] || \
@@ -14166,11 +14168,6 @@ _GUARD_WHOLE_LANDINGS () {
 			Q="$WHO ${M[4]} run ${M[2]:0:7}..${M[3]:0:7}"
 			(( ${+LAND_PATHS[$Q]} )) || LANDS+=("$Q")
 			LAND_PATHS[$Q]+="${LAND_PATHS[$Q]:+, }$P"
-			# The carry a change built from a stale file takes first, every later landing with it
-			if [ -z "$FIRST_OLD" ] || (( K < FIRST_K )); then
-				FIRST_K=$K
-				FIRST_OLD=${M[2]}
-			fi
 			# A carry reads a file renamed since from its old name – where something else holds that,
 			# here or at the tip, what landed is merged into the new name instead
 			Q=${NAME_WAS[$K:$P]}
@@ -14207,6 +14204,7 @@ _GUARD_WHOLE_LANDINGS () {
 				*)
 					CARRIED+=("$P")
 					[ -n "$MCLEAN" ] && CLEAN[$P]=1
+					[ -n "$MEETS" ] && (( ! ${+AWAY[$P]} )) && UNMET_AT[$P]=${M[3]}
 					# Staged again under the name the carry moves it to
 					if (( ${+AWAY[$P]} )); then
 						Q=${AWAY[$P]}
@@ -14242,6 +14240,15 @@ _GUARD_WHOLE_LANDINGS () {
 	local DIFF="git diff ${WHOLE_HEAD:0:12}"
 	[ "$_WHOLE_WHAT" = "Folded as staged" ] && DIFF="git diff --cached ${WHOLE_HEAD:0:12}"
 	[ "$_WHOLE_WHAT" = "Folded from --tree" ] && DIFF="git diff ${WHOLE_HEAD:0:12} ${WHOLE_TREE:0:12}"
+	# Edits made on top of what landed can read as lacking some of it – the diff against the tip
+	# tells, as one against the landing shows later ones too – a carry conflicts where both changed
+	if [[ "$_WHOLE_WHAT" != ("Put or removed"|"Changed by "*) ]]; then
+		Q="merge what landed in as below, which leaves the lines you both changed to merge by hand"
+		[ "$_WHOLE_WHAT" = "Folded from --tree" ] && Q="compose the tree again on the current tip"
+		for P in "${(@ko)UNMET_AT}"; do
+			ECHO_E "\e[0;31m  Your $(_LIT "$(_SHQ "$P")") edits lines that landed and reads as lacking others – where '$(_LIT "${AT}$DIFF -- $(_QUOTE_PATHS "$P")")' shows only your own edits on top of what landed, restoring none of what it replaced, pass --base as above, else $Q.\e[0m" >&2
+		done
+	fi
 	# A file a landing since renamed into place, moved there by hand, goes back
 	# to the name the carry's tip has first – the carry takes its edits from there alone
 	local -a BACK BACK_PATHS
@@ -14350,10 +14357,13 @@ _GUARD_WHOLE_LANDINGS () {
 		'Put or removed')
 			# The composer's own `PUTS` and `RMS` – a put renamed away goes to its new name, one a landing
 			# removed is left out below, and a removal is looked at first, whatever the landing did
-			local -a PUT_STALE
+			local -a PUT_STALE PUT_UNMET
 			for P in "${HIT_PATHS[@]}"; do
 				(( ${PUTS[(Ie)$P]} )) && ! (( ${REMOVED[(Ie)$P]} + ${UNB[(Ie)$P]} + ${DOUBLED[(Ie)$P]} + ${BINARY[(Ie)$P]} + ${UNSEEN[(Ie)$P]} )) || continue
-				if (( ! ${+AWAY[$P]} )); then
+				if (( ${+UNMET_AT[$P]} )); then
+					PUT_UNMET+=("$P")
+					continue
+				elif (( ! ${+AWAY[$P]} )); then
 					PUT_STALE+=("$P")
 					continue
 				fi
@@ -14363,6 +14373,8 @@ _GUARD_WHOLE_LANDINGS () {
 			if [ ${#PUT_STALE} -gt 0 ]; then
 				ECHO_E "\e[0;31m  What you put predates what landed – rebuild it from the tip, or replay your change with --edits, then run this again: $(_LIT "$(_ALL_PATHS -q "${PUT_STALE[@]}")") (the tip's copy: git show ${WHOLE_HEAD:0:12}:<path>)\e[0m" >&2
 			fi
+			# Edits made on top of what landed can read as lacking some of it too
+			[ ${#PUT_UNMET} -gt 0 ] && ECHO_E "\e[0;31m  What you put as $(_LIT "$(_ALL_PATHS -q "${PUT_UNMET[@]}")") edits lines that landed and reads as lacking others – where it is the tip's copy (git show ${WHOLE_HEAD:0:12}:<path>) with only your own edits on it, restoring none of what landed replaced, pass --base as above, else rebuild it from the tip, or replay your change with --edits, then run this again.\e[0m" >&2
 			EDITED=()
 			for P in "${HIT_PATHS[@]}"; do
 				(( ${RMS[(Ie)$P]} )) && EDITED+=("$P")
@@ -14370,10 +14382,10 @@ _GUARD_WHOLE_LANDINGS () {
 			RESTORE=() RENAMED=() OWN=() CHMOD_X=() CHMOD_NX=()
 			;;
 		"Changed by "*)
-			# Edits and patches rest on the tip – content lacking what landed comes from a file they
-			# were built from, which the carry brings along first, unless the change undoes it by hand
+			# Edits and patches compose on the tip, so a carry changes nothing they read – they take
+			# back what landed as made on top of it, or as built from a file predating it
 			local -a STALE=("${CARRIED[@]}" "${RESTORE[@]}" "${RENAMED_DST[@]}")
-			(( ${#STALE} )) && ECHO_E "\e[0;31m  Your change takes back what landed on $(_LIT "$(_ALL_PATHS -q "${STALE[@]}")") – built from a checkout file that predates it, bring the file along with 'git edit --carry=${FIRST_OLD:0:12}' and build the change from it again, or leave out the part undoing it, then run this again.\e[0m" >&2
+			(( ${#STALE} )) && ECHO_E "\e[0;31m  Your change takes back what landed on $(_LIT "$(_ALL_PATHS -q "${STALE[@]}")") – where your edits change what landed rather than restore what it replaced, pass --base as above, else build them again from the tip's copy (git show ${WHOLE_HEAD:0:12}:<path>), or leave out the part undoing it, then run this again.\e[0m" >&2
 			(( ${#CHMOD_X} + ${#CHMOD_NX} )) && ECHO_E "\e[0;31m  The bit you set on $(_LIT "$(_ALL_PATHS -q "${CHMOD_X[@]}" "${CHMOD_NX[@]}")") takes back the one that landed – drop that --chmod, or the patch's mode line, then run this again.\e[0m" >&2
 			RESTORE=() RENAMED=() CHMOD_X=() CHMOD_NX=()
 			;;
@@ -14432,7 +14444,7 @@ _GUARD_WHOLE_LANDINGS () {
 		_MERGE_CMD "${UNB_AT[$P]}" "$WHOLE_HEAD" "$P" "$P" "$P"
 		# A clash there is as likely a rewrite of the landed lines as a file predating them
 		if (( ${+REWRITE_CLASH[$P]} )); then
-			ECHO_E "\e[0;31m  Your $(_LIT "$(_SHQ "$P")") differs from the tip in lines that landed, the landing replaced by a rewrite since – look at '$(_LIT "${AT}$DIFF -- $(_SHQ "$P")")': pass --base as above only where it shows nothing but your own edits, else merge what landed in, markers and all, with: $(_LIT "${AT}$REPLY") – resolve the conflict, then $Q.\e[0m" >&2
+			ECHO_E "\e[0;31m  Your $(_LIT "$(_SHQ "$P")") differs from the tip in lines that landed, the landing replaced by a rewrite since – look at '$(_LIT "${AT}$DIFF -- $(_QUOTE_PATHS "$P")")': pass --base as above only where it shows nothing but your own edits, else merge what landed in, markers and all, with: $(_LIT "${AT}$REPLY") – resolve the conflict, then $Q.\e[0m" >&2
 		else
 			ECHO_E "\e[0;31m  Your checkout's $(_LIT "$(_SHQ "$P")") predates ${UNB_AT[$P]:0:7}, its landing replaced by a rewrite since – merge what landed in, markers and all, with: $(_LIT "${AT}$REPLY") – resolve any conflict, then $Q.\e[0m" >&2
 		fi
@@ -14447,7 +14459,7 @@ _GUARD_WHOLE_LANDINGS () {
 	_MARK_LITERAL "${EDITED[@]}"
 	[ ${#EDITED} -gt 0 ] && ECHO_E "\e[0;31m  Look at what landed on $(_LIT "$(_ALL_PATHS -q "${reply[@]}")") first – keep the file, or remove it with --base as above.\e[0m" >&2
 	_MARK_LITERAL "${(@u)MOVE_HITS}"
-	[ ${#MOVE_HITS} -gt 0 ] && ECHO_E "\e[0;31m  Where the content of $(_LIT "$(_ALL_PATHS -q "${reply[@]}")") moved, carry what landed on it into the file it went to, beside the same lines (the tip's copy: git show ${WHOLE_HEAD:0:12}:<path>), then run this again$FROM.\e[0m" >&2
+	[ ${#MOVE_HITS} -gt 0 ] && ECHO_E "\e[0;31m  Where the content of $(_LIT "$(_ALL_PATHS -q "${reply[@]}")") moved, look at the file it went to: where it holds the tip's copy (git show ${WHOLE_HEAD:0:12}:<path>) with only your own edits on it, restoring none of what landed replaced, pass --base as above, else carry what landed on it into that file, beside the same lines, then run this again$FROM.\e[0m" >&2
 	for Q in "${RENAMED[@]}"; do
 		ECHO_E "\e[0;31m  Merge what landed into the new name with: $(_LIT "${AT}$Q")\e[0m" >&2
 	done

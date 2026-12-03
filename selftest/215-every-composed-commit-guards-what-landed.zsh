@@ -76,10 +76,11 @@ print -l 1 2 3 4 5 > f.txt && git add -A && git commit -qm "EG4 base"
 print -l 1 2 3 4 5B > f.txt
 GIT_EDIT_ACTOR=eg-a _ST_RUN_UNSYNCED --exec -- sh -c "printf '%s\n' 1A 2 3 4 5 > f.txt && git commit -qam 'EG4 A line 1'"
 EG_T=$(git rev-parse HEAD)
-EG_X=$(git rev-parse HEAD~1)
 GIT_EDIT_ACTOR=eg-b _ST_RUN --commit --text "EG4 B edits" --edits '{"f.txt": [["1A\n", "1\n"], ["5\n", "5B\n"]]}'
 _ST_EQ "edits built from a file lacking a landing refuse" "$RC:$(git rev-parse HEAD)" "1:$EG_T"
-_ST_OUT_HAS "naming the carry that brings the file along" "bring the file along with 'git edit --carry=${EG_X:0:12}'"
+_ST_OUT_HAS "naming their rebuild from the tip's copy, --base where they change what landed" \
+	"where your edits change what landed rather than restore what it replaced, pass --base as above, else build them again from the tip's copy (git show ${EG_T:0:12}:<path>)"
+_ST_OUT_LACKS "never a carry, which changes nothing they read" "--carry"
 git diff HEAD -- f.txt > "$TMP/eg4.patch"
 GIT_EDIT_ACTOR=eg-b _ST_RUN --commit --text "EG4 B patch" --patch "$TMP/eg4.patch"
 _ST_EQ "as does a patch cut from it" "$RC:$(git rev-parse HEAD)" "1:$EG_T"
