@@ -10686,14 +10686,21 @@ _COPY_PREDATES () {
 }
 
 # Tells whether folding into <commit> what the copy in <tree> takes back of it at <tip> would
-# leave it empty – the copy holding whole each file's change reverted at the tip
+# leave it empty – the copy holding whole each file's change reverted at the tip, a mode too
 _FOLD_EMPTIES () {
 	# Args: <commit> <tip> <tree>
-	local C=$1 TIP=$2 T=$3 P M F
-	local -a FS
+	local C=$1 TIP=$2 T=$3 P M F LINE
+	local -a FS MODES
+	local -A TREE_ENT
 	for F in 1 2 3; do FS+=("$(MKTEMP_FILE git-edit-empties)"); done
 	_TEMP_FILES+=("${FS[@]}")
-	for P in ${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --no-renames "$C" 2>/dev/null)"}; do
+	for LINE in ${(f)"$(git -c core.quotePath=false diff-tree -r --no-commit-id --no-renames "$C" 2>/dev/null)"}; do
+		P=${LINE#*$'\t'} MODES=(${=${LINE#:}})
+		# A mode it flips is its change too, taken back only where the copy flips it back
+		if [ "${MODES[1]}" != "${MODES[2]}" ]; then
+			_TREE_ENTRIES "$T" "$P"
+			[ "${TREE_ENT[$P]%% *}" = "${MODES[1]}" ] || return 1
+		fi
 		git cat-file blob "$TIP:$P" >| "${FS[1]}" 2>/dev/null && git cat-file blob "$C:$P" >| "${FS[2]}" 2>/dev/null && \
 			git cat-file blob "$C^:$P" >| "${FS[3]}" 2>/dev/null || return 1
 		# The tip with the commit's change reverted, then the copy merged with that
@@ -22136,9 +22143,12 @@ _EDIT_PUT_BACK () {
 	if [ -n "$REF" ] && _DISSOLVED_PEER "$K"; then
 		HOW=peer
 	else
-		# The lines it adds, -1 where it removes any
+		# The lines it adds, -1 where it removes any or changes more than lines
+		# – a file added or removed whole, a binary or a mode – which a drop would take back too
 		N_ADDS=$(git diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$SHA" 2>/dev/null | \
-			LC_ALL=C awk 'f && /^\+/ { a++ } f && /^-/ { r++ } /^@@/ { f = 1 } /^diff / { f = 0 } END { print (r ? -1 : a + 0) }')
+			LC_ALL=C awk 'f && /^\+/ { a++ } f && /^-/ { r++ } /^@@/ { f = 1 } /^diff / { f = 0 }
+				!f && /^(new file mode|deleted file mode|old mode|new mode|Binary files) / { r++ }
+				END { print (r ? -1 : a + 0) }')
 		(( N_ADDS == ${#${(@M)HITS:#* $SHA}} )) && HOW=drop
 	fi
 	case $HOW in
