@@ -109,7 +109,7 @@ _ST_OUT_LACKS "nor its diff" 'git diff '
 _DD_LINES both > "$TMP/dd-put"
 _ST_RUN --commit --text "DD caller $DD_K" --put "dd$DD_K.swift=$TMP/dd-put"
 _DD_OWN "and that file put whole"
-_ST_OUT_HAS "naming the file put" "What you put as dd$DD_K.swift holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move among them, else rebuild it from the tip"
+_ST_OUT_HAS "naming the file put" "What you put as dd$DD_K.swift holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move of it among them – never a block of yours it reads as a different one that landed, which --base would drop – else rebuild it from the tip"
 _DD_TRY above
 _DD_LANDED "as before, one editing the line above alone lands" above
 _DD_TRY inside

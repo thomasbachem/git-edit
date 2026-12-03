@@ -4685,7 +4685,7 @@ _STATUS_UNBROUGHT () {
 				# One holding its own version of a block that landed takes no carry, which doubles it
 				_BLOB_AT "$TIP" "$P"
 				if [ -n "$REPLY" ] && { _MERGE_DOUBLES_LANDING "$OURS" "$B" "$REPLY"; (( $? == 2 )); }; then
-					PRINT_TEXT "Left unbrought by a run's sync, holding its own version of a block that landed, which a carry or merge would add a second time: %s – look at %s: commit it with --base=%s only where that shows nothing but your own edits, a block you moved among them, else take in from the tip (%s) what it shows your file lacking" 33 \
+					PRINT_TEXT "Left unbrought by a run's sync, holding its own version of a block that landed, which a carry or merge would add a second time: %s – look at %s: commit it with --base=%s only where that shows nothing but your own edits, the landed block moved by you among them – never a block of yours it reads as a different one that landed, which --base would drop – else take in from the tip (%s) what it shows your file lacking" 33 \
 						"$(_ALL_PATHS "$P")" "'git diff ${TIP:0:12} -- <path>'" "${TIP:0:12}" "git show ${TIP:0:12}:<path>"
 					continue
 				fi
@@ -14456,11 +14456,11 @@ _GUARD_WHOLE_LANDINGS () {
 		Q=$(_LIT "$(_ALL_PATHS -q "${DOUBLED[@]}")")
 		case "$_WHOLE_WHAT" in
 			"Changed by "*)
-				ECHO_E "\e[0;31m  What ${_WHOLE_WHAT#Changed by } compose in $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block, a move among them, else leave those out, which keeps the block as the tip has it, then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  What ${_WHOLE_WHAT#Changed by } compose in $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where the pairs or hunks rewriting the landed lines are your own edits of the block, a move of it among them – never a block of yours they read as a different one that landed, which --base would drop – else leave those out, which keeps the block as the tip has it, then run this again.\e[0m" >&2 ;;
 			'Put or removed')
-				ECHO_E "\e[0;31m  What you put as $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move among them, else rebuild it from the tip (git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  What you put as $Q holds its own version of what landed, which a merge would add a second time – pass --base as above only where it is the tip with your own edits of the block, a move of it among them – never a block of yours it reads as a different one that landed, which --base would drop – else rebuild it from the tip (git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2 ;;
 			*)
-				ECHO_E "\e[0;31m  Your $Q holds its own version of what landed, which a carry or merge would add a second time – look at '$DIFF -- <path>': pass --base as above only where it shows nothing but your own edits, a block you moved among them, else take in from the tip (git show ${WHOLE_HEAD:0:12}:<path>) what it shows your file lacking, then run this again.\e[0m" >&2 ;;
+				ECHO_E "\e[0;31m  Your $Q holds its own version of what landed, which a carry or merge would add a second time – look at '$DIFF -- <path>': pass --base as above only where it shows nothing but your own edits, the landed block moved by you among them – never a block of yours it reads as a different one that landed, which --base would drop – else take in from the tip (git show ${WHOLE_HEAD:0:12}:<path>) what it shows your file lacking, then run this again.\e[0m" >&2 ;;
 		esac
 	fi
 	exit 1

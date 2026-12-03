@@ -1325,7 +1325,11 @@ carry or merge, as either would double the block: it names the
 .B git diff
 against the tip to read before passing
 .BR \-\-base ,
-or for inputs the pairs, hunks or file that rewrite the landed lines.
+or for inputs the pairs, hunks or file that rewrite the landed lines \(em
+to show the caller's own edits of the landed block or its move, never a block
+of the caller's own read as a different one that landed, which
+.B \-\-base
+would drop.
 A carry or sync leaves such a file as it is, recorded as lacking the block.
 Where later runs rewrote its lines since, it refuses a file lacking
 the change from that run's old tip to the tip, the caller's own runs among

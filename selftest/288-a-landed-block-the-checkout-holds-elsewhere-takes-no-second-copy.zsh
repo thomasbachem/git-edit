@@ -127,7 +127,8 @@ _ST_OUT_HAS "naming the file" 'own version of a block that landed'
 GIT_EDIT_ACTOR=s288 _ST_RUN --commit --text "S288 f guarded" -- s288-e.js
 _ST_EQ "committed whole by the edits' caller, it refuses rather than take the snippet back" \
 	"$RC:$(git rev-parse HEAD):$(git show HEAD:s288-e.js | grep -c 'url.trim')" "1:$S288_NEW:1"
-_ST_OUT_HAS "naming the move as the caller's own way out" 'a block you moved among them'
+_ST_OUT_HAS "naming the move as the caller's own way out" 'the landed block moved by you among them'
+_ST_OUT_HAS "never a block of its own standing in for the landed one" 'never a block of yours it reads as a different one that landed, which --base would drop'
 git reset -q --hard
 
 # The same with two lines, too few to tell anything
