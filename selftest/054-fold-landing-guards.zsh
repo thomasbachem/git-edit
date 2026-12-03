@@ -39,7 +39,7 @@ _ST_OUT_HAS "naming the part and the commit writing it back" "^Part of the fold 
 _ST_OUT_HAS "dropping that commit as the way on, as a fold would leave it empty" \
 	"^  That part takes back the whole of ${F_TIP:0:7} (F advance), so a fold into it would leave it empty – drop it instead, 'git edit -d ${F_TIP:0:7}', the rest folding into ${F_BASE:0:7} apart.$"
 _ST_OUT_HAS "or committing it at the tip, or rebuilding a stale copy" \
-	"^  Or commit that part at the tip ('git diff-index --cached -p --binary HEAD -- fb.txt > .* && git edit --commit --text <msg> --patch=.*'), or, where your copy is older than ${F_TIP:0:7}, rebuild it from the tip"
+	"^  Or commit that part at the tip ('GIT_EDIT_PART=\$(mktemp .*) && git diff-index --cached -p --binary HEAD -- fb.txt >| .* && git edit --commit --text <msg> --patch=.* && rm -f -- .*'), or, where your copy is older than ${F_TIP:0:7}, rebuild it from the tip"
 _ST_OUT_HAS "its trailer naming them" \
 	"^git-edit: error – Part of the fold dissolved .* – drop ${F_TIP:0:7} instead, as that part takes back its whole change, or commit it at the tip$"
 _ST_OUT_LACKS "never the snapshot, which would take the later line back" 'snapshot'

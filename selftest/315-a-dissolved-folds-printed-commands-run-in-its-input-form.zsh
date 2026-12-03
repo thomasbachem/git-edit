@@ -4,7 +4,8 @@
 # • Staged or whole, into that commit or at the tip, from the top or a subdirectory
 # • A name holding glob characters, a pathspec staged and a name whole
 # • Staging at the tip under `diff.noprefix`, a textconv and `diff.external`
-# • Inputs and a tree named by the flag to change and the dissolving path alone
+# • Inputs and a tree named by the flag to change and the dissolving path alone, the tree
+#   at the tip as a commit composed on it
 _ST_SCENARIO "\e[1;96m[315] a dissolved fold's printed commands run in its input form\e[0m"
 local DF_T DF_WANT DF_FORM DF_WAY DF_CMD DF_TR DF_B DF_P DF_SUB DF_S DF_TOP
 local DF_FN="git () { if [ \"\$1\" = edit ]; then shift; GIT_EDIT_NO_AUTO_OPEN=1 ${(qq)SELF} \"\$@\"; else command git \"\$@\"; fi; }"
@@ -89,7 +90,7 @@ for DF_FORM in edits put patch tree; do
 	_ST_OUT_HAS "naming the fold into the commit writing the line back in words, its path alone ($DF_FORM)" \
 		"^  Fold that part into ${DF_S:0:7} (DF sort imports) instead – the fold again with --amend-into=${DF_S:0:7} in place of its target, its inputs cut to app.js – only its lines"
 	_ST_OUT_HAS "and its commit at the tip ($DF_FORM)" \
-		"^  Or commit that part at the tip (the fold again as --commit --text <msg> in place of --amend-into, its inputs cut to app.js), or"
+		"^  Or commit that part at the tip (the fold again as --commit --text <msg> in place of --amend-into, its inputs cut to app.js${${DF_FORM:#tree}:+)}${${(M)DF_FORM:#tree}:+, the tree as a commit on the tip: --tree=\$(git commit-tree <tree> -p HEAD </dev/null))}, or"
 	_ST_OUT_LACKS "never a command carrying the other path's input along ($DF_FORM)" "'git edit"
 done
 unfunction _DF_HIST _DF_RUN

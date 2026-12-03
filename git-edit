@@ -10800,15 +10800,20 @@ _FOLD_COMMAND () {
 				print -r -- "'$REPLY$RUN -- $( (( $# )) && _QUOTE_PATHS "$@" || print -r -- '<path>')'"
 			else
 				# Staging commits at the tip as the patch it makes, as `--commit` never reads the index
-				# – plumbing, which no textconv, external diff or prefix setting reshapes
-				PATCH='"$(git rev-parse --git-path git-edit-part.patch)"'
-				print -r -- "'${REPLY}git diff-index --cached -p --binary HEAD -- $( (( $# )) && _QUOTE_PATHS "$@" || print -r -- '<path>') > $PATCH && $RUN --patch=$PATCH'"
+				# – plumbing no textconv, external diff or prefix setting reshapes – into a file of its own,
+				# as two sessions may run it at once, past noclobber as `mktemp` made it, then removed
+				PATCH='"$GIT_EDIT_PART"'
+				print -r -- "'${REPLY}GIT_EDIT_PART=\$(mktemp \"\$(git rev-parse --git-path git-edit-part)\".XXXXXX) && git diff-index --cached -p --binary HEAD -- $( (( $# )) && _QUOTE_PATHS "$@" || print -r -- '<path>') >| $PATCH && $RUN --patch=$PATCH && rm -f -- $PATCH'"
 			fi ;;
 		(*)
 			# Inputs, a tree, or an older build's pause, which saved no form
 			P=$( (( $# )) && _SOME_PATHS -q "$@" || print -r -- 'the paths named beside that commit')
 			if [ -n "$C" ]; then
 				print -r -- "the fold again with --amend-into=$C in place of its target, its inputs cut to $P"
+			elif [ "${_FOLD_WORDS[1]}" = tree ]; then
+				# `--commit` takes a commit composed on the tip, never a bare tree,
+				# and no `--base`, as such a commit applies to the tip itself
+				print -r -- "the fold again as --commit --text <msg> in place of --amend-into, its inputs cut to $P, the tree as a commit on the tip: --tree=\$(git commit-tree <tree> -p HEAD </dev/null)"
 			else
 				print -r -- "the fold again as ${RUN#git edit } in place of --amend-into, its inputs cut to $P"
 			fi ;;
