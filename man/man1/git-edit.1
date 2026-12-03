@@ -206,10 +206,13 @@ where it is meant. A long option's value is given apart or after
 so a word running on past an option's name, as
 .BR \-\-text\-file ,
 is an unknown option. A \fIcommit\fR may be
-a range \fIA\fB..\fIB\fR, which includes both its ends, unlike git's own. One
-end an earlier rewrite orphaned resolves as a single \fIcommit\fR does; with
-both orphaned, each commit of the range as named resolves alone, as the span
-between their current identities can hold a commit moved in since.
+a range \fIA\fB..\fIB\fR, which includes both its ends, unlike git's own. With
+either end an earlier rewrite orphaned, each commit of the range as named
+resolves alone, as a single \fIcommit\fR does, since the span between their
+current identities can hold a commit moved in since \(em ends that as named lie
+on no one line, an orphaned start before
+.BR ..HEAD ,
+say, each resolve alone instead.
 .TP
 .B \-e, \-\-edit
 .nf
@@ -755,8 +758,8 @@ so \fIoldest\fB..\fR takes everything from \fIoldest\fR up. The run is every
 commit between its ends, whoever made it \(em where other sessions commit to
 the branch, name each commit instead, since a commit landed in between, or on
 top of an open end, would move with it. Ends an earlier rewrite orphaned
-resolve as a positional range's do: one alone as a single \fIcommit\fR, both
-by resolving each commit of the run as named.
+resolve as a positional range's do, each commit of the run as named resolving
+alone.
 .TP
 .B \-\-onto=\fIupstream\fR
 .nf
@@ -2059,6 +2062,9 @@ a branch name, a range or a
 search is pinned by SHA before the wait, and a commit the landing rewrote
 resolves as any stale SHA does \(em taken at its current identity where its
 change is intact, else refused, naming its counterpart. An
+.B \-\-after
+naming the tip, however spelled, places at the top, above what the landing
+added. An
 .B \-\-onto
 upstream naming a branch is taken as that branch stands after the wait, any
 other, such as
@@ -3090,7 +3096,9 @@ is checked against the tip the lost run checked it against too. An
 .B auto
 target and a branch
 .B \-\-onto
-names are read on the new tip.
+names are read on the new tip, as is an
+.B \-\-after
+naming the tip, however spelled, which places at the top.
 A re\-run takes over each check its lost run passed on a commit it rebuilds
 alike \(em the same tree, parents' trees, author and message under the same
 command \(em and its verification line counts them.

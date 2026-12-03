@@ -79,7 +79,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	COMMITS_RESOLVED COMMITS_TOPO COMMIT_GOT CARRY_KIND CARRY_MIX CARRY_NEW CARRY_NNEW CARRY_NOLD CARRY_OLD CARRY_PATH CARRY_TO D DIFF_N DIFF_O DIFF_PATHS DIR_FROM DIR_HAS_EQUALS DIR_MOVED DIR_PARTLY DIR_RENAMED \
 	DIR_RESPELT DIR_STAYS DIR_TAKEN DIR_TO EDIT_TARGET EDITS_ABOVE EDITS_AT EDITS_BELOW EDITS_DERIVED EDITS_NEW EDITS_NNEW EDITS_NOLD EDITS_OLD EDITS_PATH EDITS_TIP_OK EDITS_UNDERIVED EXEC_BASE \
 	EXEC_CHANGED EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED \
-	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
+	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
 	LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
 	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED \
 	MOVE_KIND MOVE_LAST MOVE_PART MOVE_RUN MOVE_SET MOVE_SORTED MOVE_SPAN MOVE_SPAN_NEW MOVE_SPAN_OLD MOVE_STALE MOVE_STEP \
@@ -9114,6 +9114,17 @@ _PINNED_REV () {
 	fi
 }
 
+# Prints an `--after` anchor as `_PINNED_REV` does – but as `HEAD` where it names the tip, however
+# spelled, which means the top, so a commit a peer lands meanwhile stays below what the run places
+_PINNED_AFTER () {
+	# Args: <rev>
+	if [ "$(_PEEL_SHA "$1" commit 2>/dev/null)" = "$(git rev-parse -q --verify HEAD 2>/dev/null)" ]; then
+		print -r -- HEAD
+	else
+		_PINNED_REV "$1"
+	fi
+}
+
 # Names whose pause <state file> holds into `REPLY` – empty where it predates labels,
 # the label as given where the file keeps it, and the name its caller gave beside it
 _PAUSE_OWNER () {
@@ -11507,6 +11518,9 @@ _RESOLVE_PLACE () {
 	_GUARD_REACHABLE "$ANCHOR"
 	EXEC_PLACE_ANCHOR=$(git rev-parse "$_RESOLVED_SHA^{commit}")
 	EXEC_PLACE_BASE=$EXEC_PLACE_ANCHOR
+	# What a wait's re-plan reads – an `--after` naming the tip, however spelled, as `HEAD`, the top
+	EXEC_PLACE_PIN=$EXEC_PLACE_ANCHOR
+	[ $EXEC_PLACE_KIND = after ] && [ "$EXEC_PLACE_ANCHOR" = "$(git rev-parse -q --verify HEAD 2>/dev/null)" ] && EXEC_PLACE_PIN=HEAD
 	if [ $EXEC_PLACE_KIND = before ] && ! EXEC_PLACE_BASE=$(git rev-parse -q --verify "$EXEC_PLACE_ANCHOR^" 2>/dev/null); then
 		PRINT_ERR "--before ${EXEC_PLACE_ANCHOR:0:7} would place it below the root commit"
 		exit 1
@@ -26472,6 +26486,8 @@ _PIN_FOR_RERUN () {
 		# A tree by its own SHA, as `HEAD^{tree}` names no commit to pin
 		if [ $FLAG = tree ]; then
 			_RERUN_PINS+=(tree "$(git rev-parse -q --verify "$V" 2>/dev/null || print -r -- "$V")")
+		elif [ $FLAG = after ]; then
+			_RERUN_PINS+=(after "$(_PINNED_AFTER "$V")")
 		else
 			_RERUN_PINS+=("$FLAG" "$(_PINNED_REV "$V")")
 		fi
@@ -27950,12 +27966,13 @@ _PLAN_MOVE () {
 				exit 1
 			fi
 		done
-		# One end a rewrite staled resolves as a single commit does – with both stale, the run is taken
-		# as named and each commit in it resolved alone below, as a positional range is, since the span
-		# between their current identities can hold a commit a peer moved in since
+		# With either end a rewrite staled, a run on one line as named is taken
+		# so and each commit in it resolved alone below, as a positional range is,
+		# since the span between their current identities can hold a commit moved in since
 		MOVE_STALE=""
-		if [ "$MOVE_TO" != "$MOVE_FROM" ] && ! git merge-base --is-ancestor "$MOVE_FROM" HEAD 2>/dev/null && \
-		   ! git merge-base --is-ancestor "$MOVE_TO" HEAD 2>/dev/null; then
+		if [ "$MOVE_TO" != "$MOVE_FROM" ] && { ! git merge-base --is-ancestor "$MOVE_FROM" HEAD 2>/dev/null || \
+		   ! git merge-base --is-ancestor "$MOVE_TO" HEAD 2>/dev/null; } && \
+		   { git merge-base --is-ancestor "$MOVE_FROM" "$MOVE_TO" 2>/dev/null || git merge-base --is-ancestor "$MOVE_TO" "$MOVE_FROM" 2>/dev/null; }; then
 			MOVE_STALE=1
 			MOVE_FROM=$(_PEEL_SHA "$MOVE_FROM" commit)
 			MOVE_TO=$(_PEEL_SHA "$MOVE_TO" commit)
@@ -29256,7 +29273,7 @@ if [ ${#OPT_COMMIT} -gt 0 ]; then
 	fi
 	_RESOLVE_PLACE
 	[ -n "$AMEND_TREE" ] || [ $# -eq 0 ] || _GUARD_NAMED_PATHS whole "$@"
-	_AWAIT_PAUSE _RESOLVE_PLACE "$EXEC_PLACE_ANCHOR"
+	_AWAIT_PAUSE _RESOLVE_PLACE "$EXEC_PLACE_PIN"
 	GIT_COMMIT_WHOLE "$@"
 	PRINT_COMPLETED "$EXEC_NEW_HEAD" "$EXEC_REF" "$EXEC_CHANGED"
 	exit 0
@@ -29291,7 +29308,7 @@ if [ ${#OPT_EXEC} -gt 0 ]; then
 		fi
 	fi
 	_RESOLVE_PLACE
-	_AWAIT_PAUSE _RESOLVE_PLACE "$EXEC_PLACE_ANCHOR"
+	_AWAIT_PAUSE _RESOLVE_PLACE "$EXEC_PLACE_PIN"
 	GIT_EXEC "$@"
 	if [ -n "$EXEC_DRY_BUILT" ]; then
 		EMIT_DRY_RUN "$EXEC_DRY_BUILT" "$EXEC_DRY_BASE" "$EXEC_REF"
@@ -29353,7 +29370,11 @@ if [ ${#OPT_MOVE} -gt 0 ]; then
 		PRINT_ERR "Unknown <sha>: $MOVE_ANCHOR"
 		exit 1
 	fi
-	PINNED=("$(_PINNED_REV "$MOVE_ANCHOR")")
+	if [ "$MOVE_KIND" = after ]; then
+		PINNED=("$(_PINNED_AFTER "$MOVE_ANCHOR")")
+	else
+		PINNED=("$(_PINNED_REV "$MOVE_ANCHOR")")
+	fi
 	for MOVE_ARG in "${MOVE_ARGS[@]}"; do
 		PINNED+=("$(_PINNED_REV "$MOVE_ARG")")
 	done
@@ -29678,10 +29699,11 @@ for ARG in "$@"; do
 		S=$_RESOLVED_SHA
 		_GUARD_RANGE_END "$ARG" end "$E"
 		E=$_RESOLVED_SHA
-		# One end a rewrite staled resolves as a single commit does – with both stale, the range is
-		# taken as named and each commit in it resolved alone below, as the span between their current
-		# identities can hold a commit a peer moved in since, which the run would then take too
-		if git merge-base --is-ancestor "$S" HEAD 2>/dev/null || git merge-base --is-ancestor "$E" HEAD 2>/dev/null; then
+		# Ends on the branch, or on no one line as named, resolve alone – else the range is taken
+		# as named and each commit resolved alone below, as the span between current identities
+		# can hold a commit a peer moved in since, which the run would then take too
+		if { git merge-base --is-ancestor "$S" HEAD 2>/dev/null && git merge-base --is-ancestor "$E" HEAD 2>/dev/null; } || \
+		   ! { git merge-base --is-ancestor "$S" "$E" 2>/dev/null || git merge-base --is-ancestor "$E" "$S" 2>/dev/null; }; then
 			_GUARD_REACHABLE "$S" "Invalid commit range: $ARG – its start"
 			S=$_RESOLVED_SHA
 			_GUARD_REACHABLE "$E" "Invalid commit range: $ARG – its end"

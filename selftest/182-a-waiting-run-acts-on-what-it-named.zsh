@@ -2,6 +2,7 @@
 # • A run that waits out another caller's pause acts on the commits its arguments named as it
 #   started – pinned by SHA before the wait, then resolved as any stale SHA is – and an argument
 #   it refuses refuses before any wait
+# • An `--after` naming the tip, however spelled, places at the top, above a commit landed meanwhile
 # • A signal ends the wait at once, `--wait` beside `--undo` says why it has nothing to bound
 # • A `--subject` changing nothing at an edit's continue refuses as nothing to amend, one replacing
 #   a first paragraph of several lines names them
@@ -53,15 +54,16 @@ _W182_PEER () {
 	_ST_RUN "$@"
 	export GIT_EDIT_ACTOR=
 }
-# Makes repo <name> – main holding "PW B" and "PW C" above a base its branch `feature` forked from,
-# feature one commit on that base clashing with "PW B" – and pauses w-peer's land of feature
+# Makes repo <name> – main holding "PW B", "PW C" and any <subject> above a base branch
+# `feature` forked from, one commit on it clashing with "PW B" – and pauses w-peer's land of it
 _W182_LANDING () {
-	# Args: <name>
+	# Args: <name> [<subject>]
 	_ST_PZ_NEW "$1"
 	_ST_PZ_C f.txt 1 "PW base"
 	git branch feature
 	_ST_PZ_C f.txt 2 "PW B"
 	_ST_PZ_C c.txt c "PW C"
+	[ -z "$2" ] || _ST_PZ_C d.txt d "$2"
 	git checkout -q feature
 	_ST_PZ_C f.txt F "PW F"
 	git checkout -q main
@@ -107,6 +109,32 @@ _W182_LANDED
 _W182_END pw3
 _ST_EQ "the waiting records reword rewords the commit its header named when it was called" \
 	"$RC:$(git log -2 --format=%s HEAD | tr '\n' '|')" "0:PW F|PW C by record|"
+
+# An `--after=HEAD` means the top, the landed commit then below what the run places
+_W182_LANDING pw12 "PW D"
+_W182_BG pw12 --move=HEAD~1 --after=HEAD --wait=30
+_W182_UNTIL pw12 "Waiting up to 30s"
+_W182_LANDED
+_W182_END pw12
+_ST_EQ "a waiting move after HEAD lands above the landed commit" "$RC:$(git log -3 --format=%s HEAD | tr '\n' '|')" "0:PW C|PW F|PW D|"
+_W182_LANDING pw13
+print -r -- e > e.txt
+_W182_BG pw13 --commit --text "PW E" --after=HEAD --wait=30 -- e.txt
+_W182_UNTIL pw13 "Waiting up to 30s"
+_W182_LANDED
+_W182_END pw13
+_ST_EQ "as does a waiting commit" "$RC:$(git log -2 --format=%s HEAD | tr '\n' '|')" "0:PW E|PW F|"
+# However spelled – a search or a SHA naming the tip means the top too
+for PW_T in ':/PW C' SHA; do
+	_W182_LANDING pw14-${#PW_T}
+	[ "$PW_T" = SHA ] && PW_T=$(git rev-parse HEAD)
+	print -r -- e > e.txt
+	_W182_BG pw14 --commit --text "PW E" --after="$PW_T" --wait=30 -- e.txt
+	_W182_UNTIL pw14 "Waiting up to 30s"
+	_W182_LANDED
+	_W182_END pw14
+	_ST_EQ "as does a waiting commit after ${PW_T:0:12}" "$RC:$(git log -2 --format=%s HEAD | tr '\n' '|')" "0:PW E|PW F|"
+done
 
 # A pinned commit the landing rebuilt with its change intact resolves to its current identity
 _ST_PZ_NEW pw4
