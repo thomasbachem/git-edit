@@ -3380,9 +3380,10 @@ the side of it they were on, which for a fold, reword or drop below it is its
 counterpart: what the rewrite made of the commit, or, for a dropped one, the
 nearest commit below it the run kept. A reorder or a squash below it leaves it on
 top of the commits it held, its own commit moved or folded down or not, and a commit
-moved across it is held back or taken in as the move put it, on a tie the cut
-staying with its own commit. A commit a run adds or moves right after the cut's
-commit stays above the cut, as one landed at the tip does, unless
+moved across it is held back or taken in as the move put it \(em with \fB\-\-move\fR,
+every one it names, however many, each commit it doesn't name keeping its side \(em on
+a tie the cut staying with its own commit. A commit a run adds right after the cut's
+commit, or moves there from above the cut, stays above it, as one landed at the tip does, unless
 .B \-\-at
 names the cut: then the tag moves onto the newest commit placed. Every mode landing a rewrite moves them,
 .B \-\-onto

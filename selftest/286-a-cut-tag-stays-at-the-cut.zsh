@@ -1,6 +1,7 @@
 # A tag `edit.followTag` names stays at the cut it marks, `--at` landing commits inside it:
 # • A reorder below it leaves it on top of what it held, its own commit moved or squashed down
-# • A commit moved across it held back or taken in as the move put it, said – on a tie its own
+# • A commit moved across it held back or taken in as the move put it, said – every one a `--move`
+#   names, however many, the rest keeping their side, paused or not – on a tie its own
 # • `--commit`, `--exec` and `--move` with `--at` taking the tag onto the newest placed with the
 #   branch, an annotated one re-made – resumed from a pause too, and put back by `--undo`
 # • `--after` its commit leaving a new commit above it, said, as landing at the tip does
@@ -58,7 +59,30 @@ _ST_RUN --move="$(_CT_ID I)" --before="$(_CT_ID C)"
 _ST_EQ "one moved right below the cut's commit is taken in, the cut kept" "$RC:$(_CT_LINE)" "0:A B I C* H"
 _CT_REPO ct-own C A B C H I
 _ST_RUN --move="$(_CT_ID C)" --after="$(_CT_ID H)"
-_ST_EQ "the cut's commit moved above a held one takes the cut with it, on the tie" "$RC:$(_CT_LINE)" "0:A B H C* I"
+_ST_EQ "the cut's own commit moved above a held one is held back, the held one kept out" "$RC:$(_CT_LINE)" "0:A B* H C I"
+_ST_OUT_HAS "named as no longer held" "^Tag cut-1's commit no longer holds the change of what this run moved above it: C\$"
+# However many a move names, they go as it put them, each commit it doesn't name keeping its side
+_CT_REPO ct-two C A B C H I
+_ST_RUN --move="$(_CT_ID H)" --move="$(_CT_ID I)" --before="$(_CT_ID C)"
+_ST_EQ "two held moved right below the cut's commit are taken in, the cut kept" "$RC:$(_CT_LINE)" "0:A B H I C*"
+_CT_REPO ct-five C A B C H1 H2 H3 H4 H5
+_ST_RUN --move="$(_CT_ID H1)..$(_CT_ID H5)" --before="$(_CT_ID C)"
+_ST_EQ "five held moved right below the cut's commit are taken in, the cut kept" "$RC:$(_CT_LINE)" "0:A B H1 H2 H3 H4 H5 C*"
+_CT_REPO ct-three C A B C H I J
+_ST_RUN --move="$(_CT_ID H)..$(_CT_ID J)" --before="$(_CT_ID B)"
+_ST_EQ "three held moved below a commit of the cut are taken in, the cut kept" "$RC:$(_CT_LINE)" "0:A H I J B C*"
+_CT_REPO ct-two-out C A B C H I
+_ST_RUN --move="$(_CT_ID A)" --move="$(_CT_ID B)" --after="$(_CT_ID H)"
+_ST_EQ "two of the cut moved above a held one are held back, the held one kept out" "$RC:$(_CT_LINE)" "0:C* H A B I"
+_CT_REPO ct-two-gate C A B C H I
+git config edit.verifyCmd "test -e $TMP/ct-ok"
+_ST_RUN --move="$(_CT_ID H)" --move="$(_CT_ID I)" --before="$(_CT_ID C)"
+_ST_EQ "two held moved right below the cut's commit, its gate failing, pause" "$RC" "2"
+: >"$TMP/ct-ok"
+_ST_RUN --continue
+_ST_EQ "resumed, they are taken in, the cut kept" "$RC:$(_CT_LINE)" "0:A B H I C*"
+rm -f "$TMP/ct-ok"
+git config --unset edit.verifyCmd
 # A tie its own commit is no part of goes to the lower one, holding back rather than taking in
 _CT_REPO ct-low C Z A B C H
 _ST_RUN --reorder "$(_CT_ID C)" "$(_CT_ID A)" "$(_CT_ID H)" "$(_CT_ID B)"

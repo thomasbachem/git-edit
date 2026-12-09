@@ -3525,9 +3525,9 @@ _SAY_FOLLOWED_TAG () {
 _CUT_AT () {
 	# Args: <ref> <old> <new> <commit>
 	local BASE C K O N S
-	local -i COST BEST I AT=0 OWN_AT=0 OWN_COST
+	local -i COST BEST I AT=0 OWN_AT=0 OWN_COST W
 	local -a NEW NOT
-	local -A SIDE LAND IN_CUT ON_NEW OWNS
+	local -A SIDE LAND IN_CUT ON_NEW OWNS MOVED WEIGHT
 	REPLY=""
 	# None where the run rewrote the root, the whole line then the span
 	BASE=$(git merge-base "$2" "$3" 2>/dev/null) && NOT=(--not "$BASE")
@@ -3539,6 +3539,9 @@ _CUT_AT () {
 	# and identity place it on the new line, a squashed one going with the commit it went into
 	_SPAN_IDENTITIES "$1" "$2" "$3"
 	for C in "${_REWRITE_PAIRS[@]}"; do LAND[${C%% *}]+=" ${C#* }"; done
+	# A `--move` changes the side of what it names alone, as it put them, however many – so each
+	# commit it didn't name weighs more than all those together, its pause keeping them for a resume
+	for K in ${=${STATE_MOVED:-${OPT_MOVE:+${MOVE_SET[*]}}}}; do MOVED[$K]=1; done
 	for C in "${_ID_OLD[@]}"; do
 		K=${C#* } O=${C%% *}
 		[[ "${_RUN_FATES[$O]}" == (dropped|squashed\ ?*) ]] && continue
@@ -3547,21 +3550,23 @@ _CUT_AT () {
 		[ -n "$N" ] || return 1
 		S=held
 		(( ${+IN_CUT[$O]} )) && S=cut
+		W=1
+		(( ${#MOVED} )) && ! (( ${+MOVED[$O]} )) && W=$(( ${#NEW} + 1 ))
 		for N in ${=N}; do
 			(( ${+ON_NEW[$N]} )) && [[ -z "${SIDE[$N]}" || "${SIDE[$N]}" = "$S" ]] || return 1
-			SIDE[$N]=$S
+			SIDE[$N]=$S WEIGHT[$N]=$W
 			[ "$O" = "$4" ] && OWNS[$N]=1
 		done
 	done
 	# Up the new line from below it all, the cost each commit of the cut left above and each held
 	# one taken in – its own counterpart's the newest of them, should the commit have split
 	COST=0
-	for N in "${NEW[@]}"; do [ "${SIDE[$N]}" = cut ] && (( COST++ )); done
+	for N in "${NEW[@]}"; do [ "${SIDE[$N]}" = cut ] && (( COST += ${WEIGHT[$N]} )); done
 	BEST=$COST
 	for (( I = 1; I <= ${#NEW}; I++ )); do
 		case ${SIDE[${NEW[I]}]} in
-			(cut) (( COST-- )) ;;
-			(held) (( COST++ )) ;;
+			(cut) (( COST -= ${WEIGHT[${NEW[I]}]} )) ;;
+			(held) (( COST += ${WEIGHT[${NEW[I]}]} )) ;;
 		esac
 		(( ${+OWNS[${NEW[I]}]} )) && OWN_AT=$I OWN_COST=$COST
 		(( COST < BEST )) && BEST=$COST AT=$I
@@ -19547,6 +19552,7 @@ GIT_REORDER () {
 			"branch=$REF" \
 			"orig_head=$ORIG_HEAD" \
 			"target=$OLDEST" \
+			${OPT_MOVE:+"moved=${MOVE_SET[*]}"} \
 			${_JOIN_TAGS:+"place_at=$_AT_TAG $MOVE_ANCHOR $MOVE_LAST"}
 		_CLEANUP_HOOK=""
 		EMIT_GATE_PAUSED "$WT" "$NEW_HEAD"
