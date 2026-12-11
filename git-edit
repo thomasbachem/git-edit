@@ -21190,7 +21190,7 @@ GIT_LAND () {
 	if [ "$HOW" = base ] && ! git merge-base --is-ancestor "$FORK" "$TIP" 2>/dev/null; then
 		local -a NEVER HELD_AS
 		local E
-		BELOW=(${${(M)${(f)"$(git cherry "$TIP" "$FORK" 2>/dev/null)"}:#+ *}#+ })
+		BELOW=(${${(M)${(f)"$(git cherry "$TIP" "$FORK" 2>/dev/null)"}:#+ *}#+ } ${(f)"$(_OWN_MERGES "$FORK" "^$TIP")"})
 		NEVER=(${(f)"$(git log -g --format='^%H' "$REF" -- 2>/dev/null | git rev-list --ignore-missing --stdin "$FORK" "^$TIP" 2>/dev/null)"})
 		BELOW=("${(@)BELOW:*NEVER}")
 		if (( ${#BELOW} )) && _LAND_HELD_FORK "$REF" "$TIP" "$LAND_TIP" "${(M)LAND_FULL:#refs/heads/*}" "$TARGET" "$LAND_NAME"; then
@@ -21292,9 +21292,11 @@ GIT_LAND () {
 	fi
 	# Every own one on the target in another form – by patch id (an earlier replay of it, say) or as a
 	# copy it took, `_LAND_HELD_COPIES`'s kind `.` – a run's worth of commits the replay would drop as
-	# empty or leave out, or some the target's drop keeping out
-	local -a UNIQUE LEFT BYCOPY
-	UNIQUE=(${${(M)${(f)"$(git cherry "$TIP" "$LAND_TIP" "$FORK" 2>/dev/null)"}:#+ *}#+ })
+	# empty or leave out, or some the target's drop keeping out – bar an empty one or an own merge
+	local -a UNIQUE LEFT BYCOPY CHERRY
+	CHERRY=(${(f)"$(git cherry "$TIP" "$LAND_TIP" "$FORK" 2>/dev/null)"})
+	UNIQUE=(${${(M)CHERRY:#+ *}#+ } ${(f)"$(_EMPTY_OWN_DIFF "$TIP" "$FORK" ${${(M)CHERRY:#- *}#- })"}
+		${(f)"$(_OWN_MERGES "$LAND_TIP" "^$FORK" "^$TIP")"})
 	LEFT=("${(@)UNIQUE:*_LAND_GONE}" "${(@)UNIQUE:*_LAND_CAUGHT}")
 	UNIQUE=("${(@)UNIQUE:|_LAND_CAUGHT}")
 	UNIQUE=("${(@)UNIQUE:|_LAND_GONE}")
@@ -21600,6 +21602,54 @@ _PRINT_LAND_KEPT () {
 	PRINT_TEXT "Land them once they should go: %s" 33 "git edit --land=$(_SHQ "$NAME")"
 }
 
+# Prints those of <commit>... whose own diff is empty – their tree their first parent's, a root's
+# the empty tree – which `git cherry` takes for copies of any other, sharing one patch id
+# – bar one <upstream> holds past <fork> as an empty commit of its author, date and subject
+_EMPTY_OWN_DIFF () {
+	# Args: <upstream> <fork> <commit>...
+	local UP=$1 FORK=$2
+	shift 2
+	(( $# )) || return 0
+	local LINE T K="" NONE=$(git hash-object -t tree /dev/null)
+	local -a RECS F PARENTS
+	local -A TREE_OF HELD KEY_OF
+	# The upstream's empty commits by the fields a replay keeps – one listing no path is empty
+	for LINE in "${(@f)$(git log --no-merges --name-only --format='@%an%x1f%ae%x1f%at%x1f%s' "$UP" "^$FORK" -- 2>/dev/null)}" @; do
+		if [[ "$LINE" == @* ]]; then
+			[ -n "$K" ] && HELD[$K]=1
+			K=${LINE#@}
+		elif [ -n "$LINE" ]; then
+			K=""
+		fi
+	done
+	for LINE in ${(f)"$(git log --no-walk=unsorted --format='%H %an%x1f%ae%x1f%at%x1f%s' "$@" -- 2>/dev/null)"}; do
+		KEY_OF[${LINE%% *}]=${LINE#* }
+	done
+	RECS=(${(f)"$(git log --no-walk=unsorted --format='%H %T %P' "$@" -- 2>/dev/null)"})
+	for LINE in "${RECS[@]}"; do F=(${=LINE}); (( ${#F} > 2 )) && PARENTS+=("${F[3]}"); done
+	(( ${#PARENTS} )) && for LINE in ${(f)"$(git log --no-walk=unsorted --format='%H %T' "${PARENTS[@]}" -- 2>/dev/null)"}; do
+		TREE_OF[${LINE%% *}]=${LINE#* }
+	done
+	for LINE in "${RECS[@]}"; do
+		F=(${=LINE})
+		if (( ${#F} > 2 )); then T=${TREE_OF[${F[3]}]}; else T=$NONE; fi
+		K=${KEY_OF[${F[1]}]}
+		[ -n "$T" ] && [ "${F[2]}" = "$T" ] && [ -z "${HELD[$K]}" ] && print -r -- "${F[1]}"
+	done
+	return 0
+}
+
+# Prints the merges <rev-list arg>... reach that hold content of their own – a hunk none of their
+# parents has, as `--cc` shows it – which `git cherry`, listing no merge, can't find anywhere
+_OWN_MERGES () {
+	# Args: <rev-list arg>...
+	local M
+	for M in ${(f)"$(git rev-list --merges "$@" -- 2>/dev/null)"}; do
+		[ -n "$(git diff-tree --cc --no-commit-id --no-color --no-ext-diff --no-textconv "$M" -- 2>/dev/null)" ] && print -r -- "$M"
+	done
+	return 0
+}
+
 # Splits the span into what the upstream already carries and what is genuinely this branch's,
 # using patch ids – the former into `_ONTO_DUPS` for the replay to drop, named, as a caller
 # who doesn't know that reads the shorter result as lost work
@@ -21607,16 +21657,19 @@ _PRINT_ONTO_TRIAGE () {
 	local UPSTREAM=$1
 	local TIP=$2
 	local FORK=$3
-	local -a UNIQUE DUPLICATE
+	local -a UNIQUE DUPLICATE CHERRY BLANK
 	local LINE
-	while IFS= read -r LINE; do
-		[ -z "$LINE" ] && continue
-		if [[ "$LINE" == "+ "* ]]; then
-			UNIQUE+=("${LINE#+ }")
+	CHERRY=(${(f)"$(git cherry "$UPSTREAM" "$TIP" "$FORK" 2>/dev/null)"})
+	# An empty one is no copy of the upstream's, every empty diff sharing one patch id
+	# – it replays, as git's sequencer keeps it
+	BLANK=(${(f)"$(_EMPTY_OWN_DIFF "$UPSTREAM" "$FORK" ${${(M)CHERRY:#- *}#- })"})
+	for LINE in "${CHERRY[@]}"; do
+		if [[ "$LINE" == "+ "* ]] || (( ${BLANK[(Ie)${LINE#- }]} )); then
+			UNIQUE+=("${LINE#[+-] }")
 		else
 			DUPLICATE+=("${LINE#- }")
 		fi
-	done < <(git cherry "$UPSTREAM" "$TIP" "$FORK" 2>/dev/null)
+	done
 
 	local C
 	# A land's copies of the target's own a land of it into the branch made,

@@ -1048,7 +1048,8 @@ or
 .B "nothing to land"
 where the target holds its commits already: by ancestry, by patch id or each
 with its change and message, or as a land of it took it, its conflict
-resolved. It ends so too where its replay comes out empty commit for commit,
+resolved \(em never an empty commit by patch id, every empty one sharing it,
+nor a merge holding content of its own. It ends so too where its replay comes out empty commit for commit,
 or where it has no commits of its own past its fork. The deletion is offered
 only where its commits were found on the target, bar the three kinds above.
 .IP
