@@ -3798,7 +3798,7 @@ _PRINT_REF_MOVE () {
 	local -A HELD_TAGS
 	if [ -z "$ADVANCED" ]; then
 		MAIN_LINE=$(_DEFAULT_BRANCH) || {
-			MAIN_WHY="the main worktree's branch" MAIN_LINE=$(git worktree list --porcelain 2>/dev/null | \
+			MAIN_WHY="the main worktree's branch" MAIN_LINE=$(_WORKTREE_LIST | \
 				LC_ALL=C awk '/^$/ { exit } sub(/^branch refs\/heads\//, "") { print; exit }')
 			# Standing in only where the old tip holds its tip, the rewritten branch made from it – one
 			# holding the old tip or parted from it may be built on the rewritten one, the main line then
@@ -5192,13 +5192,33 @@ GIT_STATUS_REPORT () {
 	fi
 }
 
+# Prints `git worktree list --porcelain` with the main worktree named by its work tree – git names
+# its git dir instead where that sits outside it (`--separate-git-dir`, a submodule's absorbed dir)
+_WORKTREE_LIST () {
+	# Args: [-C <dir>]
+	local OUT CD TOP=""
+	local -a L
+	OUT=$(git "$@" worktree list --porcelain 2>/dev/null) || return 1
+	L=("${(@f)OUT}")
+	# The main entry naming the common git dir – a bare repo's, marked `bare`, has no work tree
+	if [[ "${L[1]}" == "worktree "* && "${L[2]}" != bare ]] && CD=$(_GIT_FACT "$@" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && \
+	   [ "${L[1]#worktree }" -ef "$CD" ]; then
+		# Its `core.worktree`, relative to the git dir – else the start dir's top, standing in it
+		TOP=$(git config --file "$CD/config" --get core.worktree 2>/dev/null) && [[ -n "$TOP" && "$TOP" != /* ]] && TOP=${${:-$CD/$TOP}:A}
+		[ -z "$TOP" ] && [ "$(_GIT_FACT -C "$_START_DIR" rev-parse --absolute-git-dir 2>/dev/null)" -ef "$CD" ] && \
+			TOP=$(_GIT_FACT -C "$_START_DIR" rev-parse --show-toplevel 2>/dev/null)
+		[ -n "$TOP" ] && [ -d "$TOP" ] && L[1]="worktree $TOP"
+	fi
+	print -r -- "${(F)L}"
+}
+
 # Names the checkout that has <ref> checked out – an isolated run reports from its temp
 # worktree, and the index that needs reconciling is the branch's own, wherever that sits
 _BRANCH_CHECKOUT () {
 	# Args: <refname>
 	local LINE WT="" HERE=$(cd "$_START_DIR" 2>/dev/null && _GIT_FACT rev-parse --show-toplevel 2>/dev/null)
 	local -a FOUND
-	for LINE in "${(@f)$(git worktree list --porcelain 2>/dev/null)}"; do
+	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
 		case $LINE in
 			"worktree "*) WT=${LINE#worktree } ;;
 			"branch $1") FOUND+=("$WT") ;;
@@ -5225,7 +5245,7 @@ _RESYNC_OTHER_CHECKOUTS () {
 	_IS_ANCESTOR "$2" "$3" && FORMER=previous
 	# Nothing there was taken whole by this run
 	local -A WHOLE_IDX
-	for LINE in "${(@f)$(git worktree list --porcelain 2>/dev/null)}"; do
+	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
 		case $LINE in
 			"worktree "*) WT=${LINE#worktree } ;;
 			"branch $1") [ "$WT" = "$PRIMARY" ] || OTHERS+=("$WT") ;;
@@ -8936,7 +8956,7 @@ _ORPHANED_TEMP_WORKTREES () {
 		NAMED=(${(f)"$(LC_ALL=C sed -n 's/^worktree=//p' "$SF" 2>/dev/null)"})
 		(( ${#NAMED} )) || CUT=1
 	fi
-	for LINE in "${(@f)$(git worktree list --porcelain 2>/dev/null)}"; do
+	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
 		[[ "$LINE" == "worktree "* ]] || continue
 		WT=${LINE#worktree }
 		# `MKTEMP_DIR`'s names – the main worktree's `.git`, a directory, names no admin dir
@@ -20240,7 +20260,7 @@ _PRINT_LAND_ELSEWHERE () {
 	local HERE=$(_GIT_FACT rev-parse --show-toplevel 2>/dev/null) OWN=$(_LAND_REF_OF "$1") LINE WT="" C
 	local AGAIN="git edit --land=$(_SHQ "$1")"
 	local -a CMDS
-	for LINE in "${(@f)$(git worktree list --porcelain 2>/dev/null)}"; do
+	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
 		case $LINE in
 			("worktree "*) WT=${LINE#worktree } ;;
 			("branch refs/heads/"*)
@@ -21043,7 +21063,7 @@ _REFUSE_LAND_COPIES () {
 	# branch or the default branch, as `_PRINT_LAND_LEFT` leaves them
 	if [[ "$FULL" == refs/heads/* ]] && [ "$NAME" != "$(_DEFAULT_BRANCH)" ]; then
 		CO=$(_BRANCH_CHECKOUT "$FULL")
-		local PRIMARY=$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')
+		local PRIMARY=$(_WORKTREE_LIST | LC_ALL=C sed -n '1s/^worktree //p')
 		[ -n "$CO" ] && [ "${CO:A}" = "${PRIMARY:A}" ] && CO=-
 	else
 		CO=-
@@ -21473,7 +21493,7 @@ _PRINT_LAND_DONE () {
 		return 0
 	fi
 	local NAME=${1#refs/heads/} CO=$(_BRANCH_CHECKOUT "$1") DEL TCO=""
-	local PRIMARY=$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')
+	local PRIMARY=$(_WORKTREE_LIST | LC_ALL=C sed -n '1s/^worktree //p')
 	local MAIN_LINE=$(_DEFAULT_BRANCH)
 	DEL=$(_BRANCH_CMD "$2" "$NAME")
 	if [ -n "$CO" ] && [ "${CO:A}" = "${PRIMARY:A}" ]; then
@@ -21537,7 +21557,7 @@ _PRINT_LAND_LEFT () {
 		return 0
 	fi
 	local -a LEFT BELOW
-	local PRIMARY=$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')
+	local PRIMARY=$(_WORKTREE_LIST | LC_ALL=C sed -n '1s/^worktree //p')
 	BELOW=("${(@)@[7,-1]}")
 	[ -n "$5" ] && LEFT=(${(f)"$(_REPLAY_LEFT_OUT "$5" "$6" "$3")"})
 	if (( ${#LEFT} + ${#BELOW} )); then
@@ -29178,7 +29198,7 @@ if [ ${#OPT_CONTINUE} -gt 0 ]; then
 		# Config added mid-pause reaches the existing worktree here – links
 		# are created only at worktree setup and re-ensuring is idempotent, while
 		# a mode that saved no maindir falls back to the worktree's own registration
-		_LINK_WORKTREE_EXTRAS "$STATE_WORKTREE" "${STATE_MAINDIR:-$(git -C "$STATE_WORKTREE" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')}"
+		_LINK_WORKTREE_EXTRAS "$STATE_WORKTREE" "${STATE_MAINDIR:-$(_WORKTREE_LIST -C "$STATE_WORKTREE" | LC_ALL=C sed -n '1s/^worktree //p')}"
 		# A verify pause is not a content-edit pause – the result is already built, and both the
 		# re-verify and the restore below check out with `-f`, so work authored here would vanish
 		# Tracked files only, never a submodule pointer, or an unrelated dirty one refuses forever
