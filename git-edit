@@ -4424,6 +4424,18 @@ _CARRY_MODE () {
 	if [ "$1" != "$2" ] && [[ "$1 $2 $3" == 100(644|755)" "100(644|755)" "100(644|755) ]]; then REPLY=$1; else REPLY=$3; fi
 }
 
+# Sets on a file kept as the caller's own, its entry alone taking what landed, the bit that landed
+# – unless the checkout flipped its own, so it never shows a pending revert of a landed `--chmod`
+_OWN_FILE_MODE () {
+	# Args: <checkout> <path> <checkout's mode> <old mode> <new mode>
+	_CARRY_MODE "$3" "$4" "$5"
+	[ "$REPLY" = "$3" ] && return 0
+	case $REPLY in
+		(100755) chmod +x "$1/$2" 2>/dev/null ;;
+		(100644) chmod -x "$1/$2" 2>/dev/null ;;
+	esac
+}
+
 # Moves <file> onto <path> in one rename, a symlink there replaced rather than followed into the
 # directory it points at – BSD `mv` spells that `-h`, GNU `-T` – never onto a directory
 _MOVE_ONTO () {
@@ -7058,6 +7070,7 @@ _SYNC_CHECKOUT () {
 					HOOK_BASE=$WHOLE_TREE OWN_HOOK=1
 					[ -n "$BELOW" ] && NOT_BROUGHT[$P]=$FBT
 				elif [ -z "$BELOW" ]; then
+					_OWN_FILE_MODE "$CO" "$P" "$WTM" "${FBE% *}" "${N% *}"
 					_SYNC_NOTE_Q "$P" "$N"
 					NOT_BROUGHT[$P]=$FBT
 					OWN_LATER+=("$NP")
@@ -7178,6 +7191,7 @@ _SYNC_CHECKOUT () {
 			# A file this run composed, its hooks' change conflicting
 			# with the caller's later edits, takes its entry alone all the same
 			if [ -n "$OWN_HOOK" ]; then
+				_OWN_FILE_MODE "$CO" "$P" "$WTM" "${FBE% *}" "${N% *}"
 				_SYNC_NOTE_Q "$P" "$N"
 				NOT_BROUGHT[$P]=$FBT
 				OWN_LATER+=("$NP")
