@@ -11310,6 +11310,39 @@ _PRINT_TIP_REWORK () {
 		"${AT:0:12}" "git -C $(_SHQ "$WT") rebase -i $FROM" "git edit --continue" "git edit --abort"
 }
 
+# Puts into `REPLY` the placeholder a `--root` replay starts on, kept where every pick emptied
+# or the first one's resolution was committed on it, as git's resume does – parentless, empty
+# tree and message, absent from <old tip> – failing where <new tip>'s history holds none
+_ROOT_PLACEHOLDER () {
+	# Args: <worktree> <old tip> <new tip>
+	local R EMPTY=$(git -C "$1" hash-object -t tree /dev/null)
+	REPLY=""
+	for R in $(git -C "$1" rev-list --max-parents=0 "$3" "^$2" 2>/dev/null); do
+		[ "$(git -C "$1" rev-parse "$R^{tree}")" = "$EMPTY" ] || continue
+		[ -z "$(git -C "$1" log -1 --format=%B "$R")" ] || continue
+		REPLY=$R
+		return 0
+	done
+	return 1
+}
+
+# Rebuilds the commit above a replay's `--root` <placeholder> as the root, and each after it
+# – never landing the placeholder – leaving the worktree on the new tip, put into `REPLY`
+_LAND_OFF_PLACEHOLDER () {
+	# Args: <worktree> <placeholder> <new tip above it>
+	local WT=$1 T=$(git -C "$1" rev-list --reverse --ancestry-path "$2..$3" | head -1)
+	local -a NF=("${(@0)$(git -C "$WT" log -1 --format='%T%x00%an%x00%ae%x00%ad%x00%B%x00' --date=raw "$T")}")
+	_MSG_FILE "${NF[5]}" || _REBUILD_FAILED "$T"
+	PREV_NEW=$(_COMMIT_TREE_AS "$T" "${NF[2]}" "${NF[3]}" "${NF[4]}" "${NF[1]}" -F "$REPLY") || _REBUILD_FAILED "$T"
+	PRINT_CMD "git commit-tree ${NF[1]:0:7} ... -> ${PREV_NEW:0:7} # ${T:0:7} as the root, off git's --root placeholder"
+	_RECORD_REWRITE "$T" "$PREV_NEW"
+	PREV_OLD=$T
+	_REBUILD_DESCENDANTS "$T" "$3"
+	git -C "$WT" update-ref --no-deref HEAD "$PREV_NEW" || exit 1
+	[ "$_CAPTURE_REWRITES" = true ] && _CAPTURE_HOLD_PAIRS
+	REPLY=$PREV_NEW
+}
+
 # Lands what a drop's or squash's rebase built in its worktree – gated, compare-and-swapped onto
 # the tip the run read, then reported – for the run that built it and for the resume finishing it
 _LAND_REBASE () {
@@ -11325,6 +11358,25 @@ _LAND_REBASE () {
 		TGTS=("${reply[@]}")
 	fi
 	NEW=$(git -C "$WT" rev-parse HEAD)
+	# The `--root` placeholder never lands – the commit above it is rebuilt as the root,
+	# and with none above it the branch would hold no commit of its own
+	if _ROOT_PLACEHOLDER "$WT" "$OLD" "$NEW"; then
+		if [ "$REPLY" = "$NEW" ]; then
+			PRINT_ERR "The $ACT leaves ${REF#refs/heads/} no commit – the rest went empty without the ones named, so nothing was applied"
+			for T in $(git -C "$WT" rev-list --reverse "$OLD"); do
+				(( ${NAMED[(Ie)$T]} )) || _PRINT_COMMIT_LINE "$T" '  emptied: %h %s'
+			done >&2
+			if [ -n "$_STATE_OWNED" ]; then
+				_CLEANUP_HOOK=""
+				ECHO_E "\e[0;31m  Cancel with 'git edit --abort'.\e[0m" >&2
+			else
+				ECHO_E "\e[0;31m  The branch is as it was.\e[0m" >&2
+			fi
+			exit 1
+		fi
+		_LAND_OFF_PLACEHOLDER "$WT" "$REPLY" "$NEW"
+		NEW=$REPLY
+	fi
 	# A drop undoes its commits' own mode changes at the tip, the one rebase action that means one
 	local MEANT=""
 	if [ "$ACT" = drop ]; then
@@ -22085,6 +22137,12 @@ _CONTINUE_REORDER () {
 	local NEW_HEAD=$(git rev-parse HEAD)
 	_GUARD_ABSORBED "$STATE_WORKTREE" "$NEW_HEAD"
 	_REQUIRE_PICKS_KEPT "$STATE_WORKTREE"
+
+	# A root commit's new place, its first pick resolved at a stop, as a drop of it lands
+	if _ROOT_PLACEHOLDER "$STATE_WORKTREE" "$BUILT" "$NEW_HEAD" && [ "$REPLY" != "$NEW_HEAD" ]; then
+		_LAND_OFF_PLACEHOLDER "$STATE_WORKTREE" "$REPLY" "$NEW_HEAD"
+		NEW_HEAD=$REPLY
+	fi
 
 	# A reorder ends on the tree it began with, a placement on the one it built,
 	# their commits only moved – a resolution that changed what the tip holds,
