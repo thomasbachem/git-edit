@@ -18620,6 +18620,8 @@ _BLAME_AMEND_TARGETS () {
 	local -a LARGS FOUND
 	for P in "$@"; do
 		LARGS=()
+		# `--text`, as a path git reads as binary – a `-diff` attribute, a NUL –
+		# shows no hunk and would pass a rewrite of old lines off as pure additions
 		while IFS= read -r HUNK; do
 			# "@@ -<start>[,<count>]" – an absent count means one line, 0 means
 			# a pure insertion
@@ -18629,7 +18631,7 @@ _BLAME_AMEND_TARGETS () {
 			[ "$COUNT" = "0" ] && continue
 			LARGS+=(-L "$START,+$COUNT")
 		done < <(git -C "$TOPLEVEL" diff "${AMEND_SOURCE[@]}" -U0 --inter-hunk-context=0 --no-renames --no-color --no-ext-diff \
-			--no-textconv -- ":(literal)$P" 2>/dev/null | LC_ALL=C grep -aE '^@@')
+			--no-textconv --text -- ":(literal)$P" 2>/dev/null | LC_ALL=C grep -aE '^@@')
 		[ ${#LARGS[@]} -eq 0 ] && continue
 		# Every line to the commit that wrote it, whatever ignore-revs files skip – an empty
 		# `--ignore-revs-file=` clears them, where an empty `-c` sorts first and clears nothing
