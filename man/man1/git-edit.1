@@ -654,12 +654,16 @@ Reorder a contiguous span into the order the arguments give, oldest\-first,
 in an isolated worktree; the branch ref moves only at the end. A conflict on
 the final step resolves itself: a reorder preserves the tree, so the pre\-op
 blobs are the answer, proven by the staged tree before anything is committed.
-An unprovable case pauses as usual.
+An unprovable case pauses as usual, as does one giving the step's commit lines
+its own change lacks, which an earlier resolution left out or put in \(em named
+at the pause, as landing them there hides that the earlier commit lost them.
+Lines both commits change never count, reading otherwise in the new order.
 .IP
 A reorder only moves commits, so one ending on another tree refuses to land,
 naming the files \(em after a resume whose resolutions changed them, or a
 clean replay too, as a revert moved before what it reverts no longer takes it
-back.
+back. So does one conflicting on its pre\-op tip, which proves the commits
+below it end elsewhere.
 .IP
 Nor may a stop's resolution take in what a commit the new order puts after
 it changes. A commit moved below one it builds on, its stop resolved to what
