@@ -782,7 +782,10 @@ where
 needs the old base spelled out, this recovers it from \fIupstream\fR's reflog
 via
 .BR "git merge\-base \-\-fork\-point" ,
-even where a rewrite orphaned it. Where the reflog cannot answer (a fresh clone, an expired
+even where a rewrite orphaned it. A value an
+.B \-\-undo
+took back, a land of the branch, counts as the branch's own, as does a commit
+past \fIupstream\fR's tip on a branch already on top of it. Where the reflog cannot answer (a fresh clone, an expired
 reflog), it falls back to a plain merge base and says so. After a
 content\-changing rewrite that base sits below the real fork, letting the
 span take in commits \fIupstream\fR already has, so the fallback names the
