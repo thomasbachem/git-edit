@@ -330,6 +330,8 @@ pushed, empty, or duplicated target aborts the batch before anything is written.
 A stale SHA resolves by patch id. A commit whose own message contains a
 .B \-\-\-
 line is refused (that line is the record separator) \(em reword it singly.
+So is text before the first header, or a line reading as a mistyped one
+(two dashes, or none of its space); a leading UTF\-8 byte order mark is skipped.
 .TP
 .B \-d, \-\-drop
 Delete one or more \fIcommit\fRs or ranges. The dropped content leaves the

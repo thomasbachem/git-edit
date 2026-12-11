@@ -26238,7 +26238,7 @@ GIT_REWORD () {
 _LOOKS_LIKE_RECORDS () {
 	# A here-string, as every `grep -q` on a variable here takes – piped, a text past the pipe
 	# buffer lost its writer to SIGPIPE at grep's early match, and `pipefail` made that a miss
-	grep -q '^--- .' <<<"$1"
+	grep -q '^--- .' <<<"${1#$'\xef\xbb\xbf'}"
 }
 
 # Reads the `--- <commit>` records `RAW_TEXT_VALUE` holds, against <tip>, into the caller's
@@ -26248,13 +26248,27 @@ _READ_RECORDS () {
 	# Args: <tip>
 	local ORIG_HEAD=$1
 
-	# Parse records – lines before the first header are ignored, a blank line inside
-	# a message is kept, and only the header token's trailing whitespace is trimmed,
-	# since its body may carry spaces itself, as `:/some subject` does
+	# A UTF-8 BOM, as PowerShell's `Out-File` writes, is no part of the first header
+	# – stripped from the text itself, so `_PIN_RECORDS` maps the same headers
+	RAW_TEXT_VALUE=${RAW_TEXT_VALUE#$'\xef\xbb\xbf'}
+	# Parse records – a blank line inside a message is kept, and only the header token's
+	# trailing whitespace is trimmed, since its body may carry spaces itself, as `:/some subject` does
 	local -a REC_LINES=("${(@f)RAW_TEXT_VALUE}")
 	local -a REC_REFS=() REC_MSGS=()
 	local L cur_ref="" cur_msg="" have=0
+	local -i LN=0
 	for L in "${REC_LINES[@]}"; do
+		(( ++LN ))
+		if [[ "$L" != '--- '* && "$L" =~ '^-{2,3} ?[0-9a-fA-F]{7,64}[[:space:]]*$' ]]; then
+			PRINT_ERR "Records line $LN reads as a header, yet records start with '--- <commit>' – three dashes and a space: '$L'"
+			ECHO_E "\e[0;31m  Nothing was reworded – fix that header, or reword a message carrying such a line on its own: git edit -M <sha>\e[0m" >&2
+			exit 1
+		fi
+		if [[ "$L" != '--- '* && "$have" -eq 0 && -n "${L//[[:space:]]/}" ]]; then
+			PRINT_ERR "Records line $LN comes before the first '--- <commit>' header, which would leave it unread: '$L'"
+			ECHO_E "\e[0;31m  Nothing was reworded – remove that line, or open the text on a header\e[0m" >&2
+			exit 1
+		fi
 		if [[ "$L" == '--- '* ]]; then
 			[ "$have" -eq 1 ] && { REC_REFS+=("$cur_ref"); REC_MSGS+=("$cur_msg"); }
 			cur_ref=$(print -r -- "${L#--- }" | LC_ALL=C sed 's/[[:space:]]*$//')
@@ -28526,10 +28540,12 @@ _PLAN_MOVE () {
 # naming commits pins them before a wait – the records read as the batch
 # reads them, so whatever they earn refuses here, before any wait
 _PIN_RECORDS () {
-	local -a TEXT=("${(@f)RAW_TEXT_VALUE}") TARGETS REC_SHAS
+	local -a TEXT TARGETS REC_SHAS
 	local -A MSG_MAP
 	local I K=0
 	_READ_RECORDS "$(git rev-parse HEAD)"
+	# Split only once the reader has stripped a BOM, so the headers it counts are these
+	TEXT=("${(@f)RAW_TEXT_VALUE}")
 	for (( I = 1; I <= ${#TEXT}; I++ )); do
 		[[ "${TEXT[I]}" == '--- '* ]] || continue
 		# A name other than a SHA may mean another commit on a re-run's tip, which reads the text again
