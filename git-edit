@@ -18678,9 +18678,10 @@ _RESOLVE_AMEND_TARGET () {
 	# What the fold takes, as its messages name it – a composed tree's content was never staged
 	local STAGED=staged
 	[ -n "$AMEND_TREE" ] && STAGED=folded
-	# Scoped to the same pathspec the fold will use – inferring a target
-	# from paths that will not be folded answers a question nobody asked
-	PATHS=(${(0)"$(git diff -z "${AMEND_SOURCE[@]}" --name-only -- "${AMEND_PATHSPECS[@]}")"})
+	# Scoped to the same pathspec the fold will use – inferring a target from paths
+	# that will not be folded answers a question nobody asked – a rename as its two paths,
+	# whatever `diff.renames` says, so blame sees the lines its old path loses
+	PATHS=(${(0)"$(git diff -z --no-renames "${AMEND_SOURCE[@]}" --name-only -- "${AMEND_PATHSPECS[@]}")"})
 	if [ -z "${PATHS[1]}" ]; then
 		if [ -n "$AMEND_TREE" ]; then
 			PRINT_ERR "--tree $AMEND_TREE_GIVEN differs from HEAD in nothing – nothing to fold"
