@@ -14895,7 +14895,8 @@ _GUARD_WHOLE_MARKERS () {
 	for P in "${FILES[@]}"; do
 		(( ${+MAYBE[$P]} )) || continue
 		N=${SIZE[$P]}
-		RE="^(<{$N}|>{$N})( |\$)"
+		# A longer run is a nested conflict's, as `_MARKER_RE` reads it
+		RE="^(<{$N,}|>{$N,})( |"$'\r'"?\$)"
 		# Read whole – a pipe into `grep` would end the writer at a first match
 		NEW=$(LC_ALL=C comm -23 <(git cat-file blob "$WHOLE_TREE:$P" 2>/dev/null | LC_ALL=C grep -aE "$RE" | LC_ALL=C sort -u) \
 			<(git cat-file blob "$WHOLE_HEAD:$P" 2>/dev/null | LC_ALL=C grep -aE "$RE" | LC_ALL=C sort -u))
@@ -23691,9 +23692,12 @@ _PRINT_DROPPED_COMMITS () {
 
 # Sets `REPLY` to the pattern of a conflict marker line at <size> – the base one
 # a diff3 or zdiff3 conflict writes too, which an agent clearing the other three misses
+# • A CRLF file's separator ends in `\r`
+# • A labeled run longer than <size> is a nested conflict's – a rename collision's inner one
 _MARKER_RE () {
 	# Args: <size>
-	REPLY="^(<{$1}|[|]{$1}|={$1}|>{$1})( |\$)"
+	local -i M=$(( $1 + 1 ))
+	REPLY="^(<{$1}|[|]{$1}|={$1}|>{$1})( |"$'\r'"?\$)|^(<{$M,}|[|]{$M,}|>{$M,}) "
 }
 
 # Fills `MARKED` with the staged paths in <worktree> holding conflict markers none of its sides
