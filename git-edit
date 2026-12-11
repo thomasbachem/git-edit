@@ -11432,6 +11432,18 @@ _LAND_REBASE () {
 				git -C "$WT" update-ref --no-deref HEAD "$NEW" || exit 1
 				[ "$_CAPTURE_REWRITES" = true ] && _CAPTURE_HOLD_PAIRS
 			fi
+		else
+			# No fold found – the oldest named went empty before the target, so git's fixup
+			# took the target into the unnamed commit before it, its own commit gone
+			PRINT_ERR "The squash would fold ${TGT:0:7} into a commit it never named – ${NAMED[1]:0:7}, put before it, replayed empty – so nothing was applied"
+			_PRINT_COMMIT_LINE "${NAMED[1]}" '  emptied: %h %s' >&2
+			if [ -n "$_STATE_OWNED" ]; then
+				_CLEANUP_HOOK=""
+				ECHO_E "\e[0;31m  Cancel with 'git edit --abort' – a resolution leaving ${NAMED[1]:0:7} empty can't land.\e[0m" >&2
+			else
+				ECHO_E "\e[0;31m  The branch is as it was.\e[0m" >&2
+			fi
+			exit 1
 		fi
 	fi
 	# A message `-m`'s editor took is kept for the rerun
