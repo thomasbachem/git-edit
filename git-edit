@@ -5108,6 +5108,11 @@ GIT_STATUS_REPORT () {
 					PRINT_TEXT "Authoring phase – edit files in the worktree (add %s to also reword)." 33 '--text "…"'
 				elif _PAUSE_HAND_ABORTED; then
 					PRINT_TEXT "The replay was aborted by hand, nothing applied – reset the worktree to the amend: %s" 33 "git -C $(_SHQ "$STATE_WORKTREE") reset --hard ${STATE_AMENDED:0:12}"
+				# Commits made at the stop stand in for the paused commit, as its resume reads them
+				elif [ -z "$STATE_AMENDED" ] && [ -n "$STATUS_HEAD" ] && _EDIT_COMMITTED_AT_STOP "$STATUS_HEAD"; then
+					PRINT_TEXT "Commits were made at the stop, up to %s – %s replays what followed the paused commit onto them, nothing built yet." 33 "${STATUS_HEAD:0:7}" "git edit --continue"
+					[ -z "$(git -C "$STATE_WORKTREE" status --porcelain --untracked-files=no --ignore-submodules=dirty 2>/dev/null)" ] || \
+						PRINT_TEXT "Changes beside them are still uncommitted – commit or discard them first, as %s refuses them." 33 "git edit --continue"
 				else
 					PRINT_TEXT "Past the amend – the result is built in the worktree, not applied; edits made there now land nowhere." 33
 				fi
