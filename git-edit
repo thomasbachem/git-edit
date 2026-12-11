@@ -15067,17 +15067,23 @@ _STAGED_TREE_FOR () {
 	GIT_INDEX_FILE=$TMPIDX git read-tree "$BASE" || { rm -f "$TMPIDX"; return 1; }
 	local META PATHNAME DSTMODE DSTSHA I
 	local -a RAW F
+	local -A ITA
 	# NUL-separated, so each path reaches the index as its own bytes – one with a quote,
 	# a backslash or a control character arrives quoted otherwise, and that quoting became the name
 	if [ -n "$AMEND_TREE" ]; then
 		RAW=("${(@0)$(git diff-tree -z -r "$BASE" "$AMEND_TREE" -- "${AMEND_PATHSPECS[@]}")}")
 	else
 		RAW=("${(@0)$(git diff-index -z --cached -r "$BASE" -- "${AMEND_PATHSPECS[@]}")}")
+		# Plumbing reads an intent-to-add entry as an added empty file – it stages nothing,
+		# so it stays out as `write-tree` leaves it out of an unscoped fold
+		for (( I = 2; I <= ${#RAW[@]}; I += 2 )); do [ -n "${RAW[I]}" ] && F+=("${RAW[I]}"); done
+		_INDEX_ITA "$(_GIT_FACT rev-parse --show-toplevel)" "${F[@]}"
 	fi
 	for (( I = 1; I < ${#RAW[@]}; I += 2 )); do
 		META=${RAW[I]}
 		PATHNAME=${RAW[I+1]}
 		[ -z "$META" ] && continue
+		(( ${+ITA[$PATHNAME]} )) && continue
 		# Split on blanks as awk's fields would, in-process
 		F=(${=META})
 		DSTMODE=${F[2]}
