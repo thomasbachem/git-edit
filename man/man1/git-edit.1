@@ -459,6 +459,11 @@ as
 .IR a.txt .
 One naming no path stays as git reads it, and magic given outright
 (\fB:(\fR...\fB)\fR, \fB:/\fR, \fB:!\fR, \fB:^\fR) stays as given.
+Where the staging (or
+.BR \-\-tree )
+turns a file into a directory at one path, or a directory into a file, the
+\fIpathspec\fR names both sides or neither, as under
+.BR \-\-split .
 .IP
 .B auto
 targets the unpushed commit that last touched the folded \fIlines\fR (per

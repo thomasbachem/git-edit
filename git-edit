@@ -15413,14 +15413,17 @@ GIT_COMMIT_WHOLE () {
 # the split path, so binary files and mode changes come along and nothing else leaks in –
 # the source being the staged index, or the `--tree` a caller composed apart from it
 _STAGED_TREE_FOR () {
+	# Args: <base commit> – sets `REPLY` to the tree, empty where an entry is unmerged
 	local BASE=$1
+	REPLY=""
 	# An unmerged entry reads as a deletion below – the caller refuses the empty tree instead
 	[ -z "$AMEND_TREE" ] && [ -n "$(git ls-files -u -- "${AMEND_PATHSPECS[@]}" 2>/dev/null)" ] && return 1
 	local TMPIDX=$(MKTEMP_FILE git-edit-amend-idx)
+	_TEMP_FILES+=("$TMPIDX")
 	rm -f "$TMPIDX"
-	GIT_INDEX_FILE=$TMPIDX git read-tree "$BASE" || { rm -f "$TMPIDX"; return 1; }
-	local META PATHNAME DSTMODE DSTSHA I
-	local -a RAW F
+	GIT_INDEX_FILE=$TMPIDX git read-tree "$BASE" || { rm -f "$TMPIDX"; REPLY=""; return 1; }
+	local META PATHNAME DSTMODE DSTSHA I PASS SPEC SWAP SOURCE
+	local -a RAW F ALL CLASH KEPT
 	local -A ITA
 	# NUL-separated, so each path reaches the index as its own bytes – one with a quote,
 	# a backslash or a control character arrives quoted otherwise, and that quoting became the name
@@ -15433,23 +15436,57 @@ _STAGED_TREE_FOR () {
 		for (( I = 2; I <= ${#RAW[@]}; I += 2 )); do [ -n "${RAW[I]}" ] && F+=("${RAW[I]}"); done
 		_INDEX_ITA "$(_GIT_FACT rev-parse --show-toplevel)" "${F[@]}"
 	fi
-	for (( I = 1; I < ${#RAW[@]}; I += 2 )); do
-		META=${RAW[I]}
-		PATHNAME=${RAW[I+1]}
-		[ -z "$META" ] && continue
-		(( ${+ITA[$PATHNAME]} )) && continue
-		# Split on blanks as awk's fields would, in-process
-		F=(${=META})
-		DSTMODE=${F[2]}
-		DSTSHA=${F[4]}
-		if [ "$DSTMODE" = "000000" ]; then
-			# From the top, as `update-index` reads a path from where it runs, unlike a `--cacheinfo`
-			GIT_INDEX_FILE=$TMPIDX git -C "$(_GIT_FACT rev-parse --show-toplevel)" update-index --force-remove -- "$PATHNAME" || { rm -f "$TMPIDX"; return 1; }
-		else
-			GIT_INDEX_FILE=$TMPIDX git update-index --add --cacheinfo "$DSTMODE,$DSTSHA,$PATHNAME" || { rm -f "$TMPIDX"; return 1; }
-		fi
+	# Removals first, as the split composes – a directory that became
+	# a file, `d/x` gone and `d` added, sorts the file first
+	for PASS in 1 2; do
+		for (( I = 1; I < ${#RAW[@]}; I += 2 )); do
+			META=${RAW[I]}
+			PATHNAME=${RAW[I+1]}
+			[ -z "$META" ] && continue
+			(( ${+ITA[$PATHNAME]} )) && continue
+			# Split on blanks as awk's fields would, in-process
+			F=(${=META})
+			DSTMODE=${F[2]}
+			DSTSHA=${F[4]}
+			if [ "$DSTMODE" = "000000" ]; then
+				(( PASS == 1 )) || continue
+				# From the top, as `update-index` reads a path from where it runs, unlike a `--cacheinfo`
+				GIT_INDEX_FILE=$TMPIDX git -C "$(_GIT_FACT rev-parse --show-toplevel)" update-index --force-remove -- "$PATHNAME" || { rm -f "$TMPIDX"; REPLY=""; return 1; }
+				continue
+			fi
+			(( PASS == 2 )) || continue
+			GIT_INDEX_FILE=$TMPIDX git update-index --add --cacheinfo "$DSTMODE,$DSTSHA,$PATHNAME" 2>/dev/null && continue
+			rm -f "$TMPIDX"
+			# A file turned directory where the pathspec names one side only
+			# – the other is a change of the same path the fold cannot leave out
+			if [ -n "$AMEND_TREE" ]; then
+				ALL=(${(0)"$(git diff-tree -z -r --name-only "$BASE" "$AMEND_TREE")"})
+				SOURCE="--tree $AMEND_TREE_GIVEN"
+			else
+				ALL=(${(0)"$(git diff-index -z --cached --name-only "$BASE")"})
+				SOURCE="The staging"
+			fi
+			for SPEC in "${ALL[@]}"; do
+				(( ${RAW[(Ie)$SPEC]} )) && continue
+				[[ "$PATHNAME" == "$SPEC"/* || "$SPEC" == "$PATHNAME"/* ]] && CLASH+=("$SPEC")
+			done
+			if (( ${#CLASH} )); then
+				# The file is the path the other side's entries sit under
+				SWAP="a file into a directory"
+				[[ "${CLASH[1]}" == "$PATHNAME"/* ]] && SWAP="a directory into a file"
+				# An exclude would leave out the side the remedy names again
+				for SPEC in "${AMEND_PATHSPECS[@]}"; do _IS_EXCLUDE_SPEC "$SPEC" || KEPT+=("$SPEC"); done
+				PRINT_ERR "$SOURCE turns $SWAP at one path, and the pathspec takes $(_SHQ "$PATHNAME") but leaves out $(_JOIN_PATHS "${(F)CLASH}") – one fold can't carry the one without the other"
+				SPEC=""
+				(( ${#KEPT} < ${#AMEND_PATHSPECS} )) && SPEC=", without the exclude"
+				ECHO_E "\e[0;31m  Nothing was folded – name both sides$SPEC: -- $(_LIT "${KEPT:+$(_SHQ "${KEPT[@]}") }$(_QUOTE_PATHS "${CLASH[@]}")")\e[0m" >&2
+			else
+				PRINT_ERR "Could not compose the fold's tree at $(_SHQ "$PATHNAME") – nothing was folded"
+			fi
+			exit 1
+		done
 	done
-	GIT_INDEX_FILE=$TMPIDX git write-tree
+	REPLY=$(GIT_INDEX_FILE=$TMPIDX git write-tree)
 	rm -f "$TMPIDX"
 }
 
@@ -15593,7 +15630,8 @@ GIT_AMEND_INTO () {
 	local DEPTH=$(git rev-list --count "$TARGET_FULL..HEAD")
 	# What the fold carries, read once – every check below and the fold itself read this tree, so
 	# staging changed meanwhile by a peer can't pass the checks as one tree and land as another
-	local FOLD_SNAP=$(_FOLD_TREE "$ORIG_HEAD")
+	_FOLD_TREE "$ORIG_HEAD"
+	local FOLD_SNAP=$REPLY
 	if [ -z "$FOLD_SNAP" ]; then
 		PRINT_ERR "Cannot snapshot index (unmerged entries?) – resolve conflicts first"
 		exit 1
@@ -15972,13 +16010,13 @@ SEQEOF
 # staged entries, so whatever else sits in the shared index cannot ride along into a past commit,
 # a parallel session's staging included, which can land in the turn between `git add` and the call
 _FOLD_TREE () {
-	# Args: <pre-op tip>
+	# Args: <pre-op tip> – sets `REPLY`, in-process, so a scoped compose's own refusal ends the run
 	if [ ${#AMEND_PATHSPECS[@]} -gt 0 ]; then
 		_STAGED_TREE_FOR "$1"
 	elif [ -n "$AMEND_TREE" ]; then
-		print -r -- "$AMEND_TREE"
+		REPLY=$AMEND_TREE
 	else
-		git write-tree 2>/dev/null
+		REPLY=$(git write-tree 2>/dev/null)
 	fi
 }
 
