@@ -138,8 +138,9 @@ GIT_EDIT_VERSION="1.11.0"
 # messages and names in the encoding a rebuilt commit is written in, the repo's commit encoding
 # Appended to what `git -c` passes, which outranks every other source – a caller's own `-c` and
 # `GIT_CONFIG_COUNT` included, so a pin there would lose to both
-# Its own rebases add `--no-autosquash` and an empty `rebase.instructionFormat` instead, as a
-# caller's autosquash folds another's `fixup!` into the span and a pin reaches `--exec` commands
+# Its own rebases add `--no-autosquash` and an empty `rebase.instructionFormat` instead, its
+# `--grep`s `--basic-regexp`, as a caller's autosquash folds another's `fixup!` into the span
+# and a pin reaches `--exec` commands and checks
 # The caller's own value is kept for the run a terminal pause resumes in
 # Each entry single-quoted as git reads that list, a quote in the repo's encoding closed and
 # reopened, so a value holding one stays one entry
@@ -10443,7 +10444,8 @@ _PENDING_FIXUPS () {
 	local -a PEND F JL NEWS CAME MARKS
 	local -A WANT BY_OF PARENT_OF KEY_OF GONE
 	local -i SINCE=0 LEFT
-	MARKS=(--grep='^fixup! ' --grep='^amend! ' --grep='^squash! ')
+	# Read as basic regexps whatever `grep.patternType` the caller set – `fixed` reads `^` as itself
+	MARKS=(--basic-regexp --grep='^fixup! ' --grep='^amend! ' --grep='^squash! ')
 	_KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes
 	for L in "${reply[@]}"; do
 		K=${L#*$'\t'}
