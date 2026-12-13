@@ -5909,24 +5909,39 @@ _RESET_IF_STAGED_AS () {
 	}
 }
 
-# Re-syncs a fold's paths to the new tip where their entries still hold what
-# the fold read, and names any staged anew meanwhile, which keep their staging
+# Re-syncs a fold's paths to the new tip where their entries still hold what the fold read,
+# or what the pre-fold tip has, and names any staged anew meanwhile, which keep their staging
 _RESYNC_FOLDED () {
-	# Args: <checkout> <tree the fold read> <path>...
+	# Args: <checkout> <tree the fold read> <pre-fold tip> <path>...
 	[ -n "$_IN_LANDED_STEP" ] || { _LANDED_STEP "$0" "$@"; return; }
-	local CO=$1 TREE=$2 P
-	local -a PAIRS
-	local -A TREE_ENT
-	shift 2
+	local CO=$1 TREE=$2 OLD=$3 P
+	local -a PAIRS KEPT LOCKED
+	local -A TREE_ENT AT_OLD
+	shift 3
 	# Read by the sync, which merges what the replay changed past it into each file
 	_FOLD_READ=("$CO" "$TREE" "$@")
+	_TREE_ENTRIES "$OLD" "$@"
+	AT_OLD=("${(@kv)TREE_ENT}")
+	TREE_ENT=()
 	_TREE_ENTRIES "$TREE" "$@"
 	for P in "$@"; do PAIRS+=("$P" "${TREE_ENT[$P]}"); done
 	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
-	(( ${#RESET_KEPT} )) && PRINT_TEXT "Left staged, changed since the fold read it: %s" 33 "$(_ALL_PATHS "${RESET_KEPT[@]}")"
+	KEPT=("${RESET_KEPT[@]}") LOCKED=("${RESET_LOCKED[@]}") PAIRS=()
+	# One put back to the pre-fold tip's meanwhile – a peer's `git reset` or `git stash` –
+	# is stranded as any rewrite's is, left so a staged revert of the fold
+	for P in "${(@)KEPT:*argv}"; do
+		[ "${AT_OLD[$P]}" != "${TREE_ENT[$P]}" ] && PAIRS+=("$P" "${AT_OLD[$P]}")
+	done
+	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
+	KEPT=("${(@)${(@)KEPT:|RESET_DONE}:|RESET_LOCKED}")
+	(( ${#KEPT} )) && PRINT_TEXT "Left staged, changed since the fold read it: %s" 33 "$(_ALL_PATHS "${KEPT[@]}")"
+	if (( ${#LOCKED} )); then
+		_LOCKED_RESYNC_STEP "$CO" "${TREE:0:12}" "git reset -q" "${LOCKED[@]}"
+		PRINT_TEXT "Not re-synced, the index was locked: %s – once it is free, re-sync each still as the fold read it: %s" 33 "$(_SOME_PATHS "${LOCKED[@]}")" "$REPLY"
+	fi
 	if (( ${#RESET_LOCKED} )); then
-		_LOCKED_RESYNC_STEP "$CO" "${TREE:0:12}" "git reset -q" "${RESET_LOCKED[@]}"
-		PRINT_TEXT "Not re-synced, the index was locked: %s – once it is free, re-sync each still as the fold read it: %s" 33 "$(_SOME_PATHS "${RESET_LOCKED[@]}")" "$REPLY"
+		_LOCKED_RESYNC_STEP "$CO" "${OLD:0:12}" "git reset -q" "${RESET_LOCKED[@]}"
+		PRINT_TEXT "Not re-synced, the index was locked: %s – once it is free, re-sync each still as the pre-fold tip has it: %s" 33 "$(_SOME_PATHS "${RESET_LOCKED[@]}")" "$REPLY"
 	fi
 	return 0
 }
@@ -15704,7 +15719,7 @@ SEQEOF
 	# being history now – path-scoped, so anything a parallel session staged meanwhile keeps
 	# its staged state where a whole-index reset would wipe it
 	# A `--tree` fold staged nothing, so the summary reconciles its entries like any other rewrite's
-	[ -z "$AMEND_TREE" ] && _RESYNC_FOLDED "$MAIN_DIR" "$STAGED_TREE" "${STAGED_PATHS[@]}"
+	[ -z "$AMEND_TREE" ] && _RESYNC_FOLDED "$MAIN_DIR" "$STAGED_TREE" "$ORIG_HEAD" "${STAGED_PATHS[@]}"
 
 	_PRINT_AMENDED_SUMMARY "$NEW_HEAD" "$DEPTH" "$STAGED_FILES" "$MAIN_DIR" "$REBASE_BASE" "$ORIG_HEAD" "$STAGED_TREE" ""
 
@@ -18616,7 +18631,7 @@ _SNAPSHOT_RUN () {
 	# The folded paths' index entries follow the new tip, as a replayed fold's do – a `--tree`
 	# fold staged nothing, so the summary reconciles its entries like any other rewrite's
 	AMEND_TREE=$STATE_TREE
-	[ -z "$AMEND_TREE" ] && [ -n "$STATE_FILES" ] && _RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "${(@Q)${(z)STATE_FILES}}"
+	[ -z "$AMEND_TREE" ] && [ -n "$STATE_FILES" ] && _RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$STATE_ORIG_HEAD" "${(@Q)${(z)STATE_FILES}}"
 	[ -n "$STATE_PATHSPECS" ] && AMEND_PATHSPECS=("${(@Q)${(z)STATE_PATHSPECS}}")
 	_PRINT_AMENDED_SUMMARY "$NEW_HEAD" "$STATE_DEPTH" "${STATE_FILES:+$(_SOME_PATHS -q "${(@Q)${(z)STATE_FILES}}")}" "$STATE_MAINDIR" "$STATE_REBASEBASE" "$STATE_ORIG_HEAD" "$STATE_STAGEDTREE" "${_SNAPSHOT_RESOLVED_TREES:+resolved}"
 	[ -n "$_STATE_OWNED" ] && _CLEAR_STATE
@@ -25906,7 +25921,7 @@ _CONTINUE_AMEND_INTO () {
 		if [ -n "$STATE_FILES" ]; then
 			local -a SYNC_PATHS
 			SYNC_PATHS=("${(@Q)${(z)STATE_FILES}}")
-			_RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "${SYNC_PATHS[@]}"
+			_RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$GUARD" "${SYNC_PATHS[@]}"
 		else
 			_LANDED_RUN git -C "$STATE_MAINDIR" read-tree --reset "$NEW_HEAD" 2>/dev/null
 		fi
