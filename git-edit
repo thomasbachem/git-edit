@@ -18819,6 +18819,7 @@ _SNAPSHOT_PAUSE () {
 	fi
 	: >| "$1/git-edit-snapshot-pending"
 	print -r -- "$_SNAPSHOT_TREE" >| "$1/git-edit-snapshot-tree"
+	print -r -- "$_SNAPSHOT_ERA" >| "$1/git-edit-snapshot-era"
 	for P in "${PATHS[@]}"; do
 		print -r -- "$P"$'\t'"$(git rev-parse "$_SNAPSHOT_ERA:$P")" >> "$1/git-edit-snapshot-pending"
 	done
@@ -18957,7 +18958,11 @@ _CONTINUE_SNAPSHOT () {
 			EMIT_CONFLICT "$WT" "${(F)UNMERGED}"
 			_PAUSE_EXIT 2 conflict
 		fi
-		_GUARD_RESOLUTION_CLEAN "$WT" "$STATE_FOLD"
+		# Read on the commit the stop laid out – the index is what the snapshot takes,
+		# so one committed there, `HEAD` moved past it, is guarded as one staged
+		local ERA=""
+		[ -s "$GD/git-edit-snapshot-era" ] && ERA=$(<"$GD/git-edit-snapshot-era")
+		_GUARD_RESOLUTION_CLEAN "$WT" "$ERA" "$STATE_FOLD"
 		# Staging beyond the stopped paths would never reach a commit
 		# – the snapshot takes their resolutions alone – so it refuses rather than drop it
 		local -a STOPPED EXTRA
@@ -24093,20 +24098,20 @@ _MARKER_RE () {
 	REPLY="^(<{$1}|[|]{$1}|={$1}|>{$1})( |"$'\r'"?\$)|^(<{$M,}|[|]{$M,}|>{$M,}) "
 }
 
-# Fills `MARKED` with the staged paths in <worktree> holding conflict markers none of its sides
-# brought, each at its own `conflict-marker-size` – an underline a file holds of its own passes
+# Fills `MARKED` with the paths staged in <worktree> on <commit> holding conflict markers none
+# of its sides brought, each at its own `conflict-marker-size` – a file's own underline passes
 _MARKED_PATHS () {
-	# Args: <worktree> [<rev a side came from>...]
-	local WT=$1 FILE N RE STAGED OWN SIDE A
-	shift
+	# Args: <worktree> [<commit the stop laid out, `HEAD` by default> [<rev a side came from>...]]
+	local WT=$1 ON=$2 FILE N RE STAGED OWN SIDE A
+	shift; (( $# )) && shift
 	local -a FILES SIDES ATTRS
 	local -A SIZE
-	SIDES=(HEAD "$@")
+	SIDES=("${ON:-HEAD}" "$@")
 	git -C "$WT" rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 && SIDES+=(REBASE_HEAD)
 	MARKED=()
 	# NUL-separated – the line form C-quotes a name holding
 	# a quote or backslash, which then shows no markers and passes
-	FILES=(${(0)"$(git -C "$WT" diff --cached -z --name-only 2>/dev/null)"})
+	FILES=(${(0)"$(git -C "$WT" diff --cached -z --name-only ${ON:+"$ON"} 2>/dev/null)"})
 	(( ${#FILES} )) || return 0
 	ATTRS=("${(@0)$(print -rn -- "${(pj:\0:)FILES}" | git -C "$WT" check-attr -z --stdin conflict-marker-size 2>/dev/null)}")
 	for (( A = 1; A + 2 <= ${#ATTRS}; A += 3 )); do SIZE[${ATTRS[A]}]=${ATTRS[A + 2]}; done
@@ -24896,7 +24901,7 @@ _GUARD_HAND_FINISH () {
 # a resolver dying silently, a blanket `git add` staging the file markers and all, and
 # `rebase --continue` accepting that, so read the staged blob, which is what gets committed
 _GUARD_RESOLUTION_CLEAN () {
-	# Args: <worktree> [<rev a side came from>...]
+	# Args: <worktree> [<commit the stop laid out, `HEAD` by default> [<rev a side came from>...]]
 	local WT=$1 STOP_TIP=${STATE_STOP_HEAD%% *} HEAD_NOW FILE
 	local -a BAD FILES
 	_MARKED_PATHS "$@"

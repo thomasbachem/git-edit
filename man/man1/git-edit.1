@@ -1883,7 +1883,9 @@ against the pre\-op tip as base, so a file moved since takes the fold under
 its old name, and each commit keeps its author and message. A conflict stops
 in a worktree laid out as any merge's, once per distinct content of the
 conflicted file: its staged resolution serves every commit carrying the same,
-and rerere pre\-fills a hunk already resolved at an earlier stop. Only a
+and rerere pre\-fills a hunk already resolved at an earlier stop. As at a
+replayed stop, conflict markers in the resolution refuse, one committed at the
+stop read as staged. Only a
 conflict over content resolves this way \(em a rename or deletion meeting the
 fold refuses, as does
 .BR \-\-text .
