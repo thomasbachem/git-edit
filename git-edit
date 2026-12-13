@@ -20218,6 +20218,23 @@ SEQEOF
 	chmod +x "$REPLY"
 }
 
+# Puts into `REPLY` the oldest commit a reorder rebuilds, the first in `COMMITS` whose place
+# `COMMITS_DESIRED` changes – those before it keep their SHAs, the replay fast-forwarding them,
+# unless git reads the oldest as a root, a shallow boundary too, which `--root` may rebuild
+_FIRST_REORDERED () {
+	local -i I
+	REPLY=""
+	if ! git rev-parse -q --verify "${COMMITS[1]}^" >/dev/null 2>&1; then
+		[ "${(j: :)COMMITS}" != "${(j: :)COMMITS_DESIRED}" ] && REPLY=${COMMITS[1]}
+		return 0
+	fi
+	for (( I = 1; I <= ${#COMMITS}; I++ )); do
+		[ "${COMMITS[I]}" = "${COMMITS_DESIRED[I]}" ] && continue
+		REPLY=${COMMITS[I]}
+		return 0
+	done
+}
+
 # Reorders a contiguous span, the positional args giving the new order oldest-first – runs
 # the rebase in an isolated temp worktree under a scripted `GIT_SEQUENCE_EDITOR`, reusing
 # the conflict pause machinery, and the branch ref only moves at the end
@@ -20292,7 +20309,8 @@ GIT_REORDER () {
 		fi
 	done
 
-	_GUARD_UNPUSHED "$OLDEST"
+	_FIRST_REORDERED
+	_GUARD_UNPUSHED "$REPLY"
 	_GUARD_NO_MERGE_SPAN "$OLDEST"
 
 	# Rebase base (parent of the oldest, or --root for the initial commit)
@@ -29154,10 +29172,12 @@ _RESOLVE_ACTION () {
 
 	# Pushed guard for every mode, before any wait – the plumbing and isolated modes
 	# guard again inside their own functions – the oldest selected commit already covering
-	# the whole span a rewrite reaches, and a reorder keeping the order rewriting nothing
-	if [[ "$ACTION" == (drop|squash|edit|reword|resquash) ]] || \
-	   { [ "$ACTION" = reorder ] && [ "${(j: :)COMMITS}" != "${(j: :)COMMITS_DESIRED}" ]; }; then
+	# the whole span a rewrite reaches, and a reorder's the oldest it rebuilds
+	if [[ "$ACTION" == (drop|squash|edit|reword|resquash) ]]; then
 		_GUARD_UNPUSHED "${COMMITS[1]}"
+	elif [ "$ACTION" = reorder ]; then
+		_FIRST_REORDERED
+		[ -n "$REPLY" ] && _GUARD_UNPUSHED "$REPLY"
 	fi
 
 	# Auto-route a plain squash to the plumbing path where eligible – contiguous range, target
