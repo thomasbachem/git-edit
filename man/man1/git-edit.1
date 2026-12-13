@@ -2658,8 +2658,13 @@ the sync runs, stays as a change to what landed.
 A merged file's mode comes from its index entry where
 .B core.fileMode
 is off, and a directory renamed by case alone takes the new spelling. A file
-no text merge takes, a binary or a link, keeps the edits as changes to what
-landed, never as a staged revert. A removal staged by hand stays staged. Each
+no text merge takes, a binary, a link or one whose
+.B merge
+attribute bars it, as git's own merges read it
+.RB ( \-merge ,
+.BR binary ,
+a configured driver of its own), keeps the edits as changes to what landed,
+never as a staged revert. A removal staged by hand stays staged. Each
 case is named, none as the caller's. A file staged and edited both is left as
 it was, named with the
 .B \-\-carry

@@ -6324,6 +6324,21 @@ _SYNC_NOTE_Q () {
 	return 0
 }
 
+# Tells whether <path>'s `merge` attribute in <checkout> bars a text merge, as git's own merges read
+# it – unset by `-merge` or the `binary` macro, the `binary` driver, or a driver configured
+# of its own – read under the caller's `ATTR_SRC`, as the merge's sides are
+_MERGE_ATTR_BARS () {
+	# Args: <checkout> <path>
+	local -a A
+	A=(${(0)"$(git -C "$1" ${ATTR_SRC:+--attr-source=$ATTR_SRC} check-attr -z merge -- "$2" 2>/dev/null)"})
+	case ${A[3]} in
+		(""|unspecified|set|text|union) return 1 ;;
+		(unset|binary) return 0 ;;
+	esac
+	# A driver of its own only where configured – one named nowhere git merges as text
+	[ -n "$(git -C "$1" config --get "merge.${A[3]}.driver" 2>/dev/null)" ]
+}
+
 # Leaves a file a sync could not write as it is – its entries still as before
 # taking what landed, so it never shows as a staged revert, kept on record,
 # the checkout's mark held for the carry it names – a carry's named as left
@@ -7373,6 +7388,9 @@ _SYNC_CHECKOUT () {
 		elif [ -n "$UNEDITED" ]; then
 			cat "$THEIRS" > "$OUTF" 2>/dev/null || WHY="not writable"
 			RC=0
+		# Nor what git itself never merges as text
+		elif _MERGE_ATTR_BARS "$CO" "$P"; then
+			WHY="no text merge"
 		else
 			git merge-file -p -L "landed (HEAD)" -L "before the rewrite" -L "your edits" "$THEIRS" "$BASEF" "$CO/$SRC" > "$OUTF" 2>/dev/null
 			RC=$?
