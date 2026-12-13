@@ -2991,9 +2991,9 @@ _MOVE_REF () {
 			exit 1
 		fi
 	fi
-	# A resume – the oldest commit leaving the branch reached by a remote branch means all after it are
+	# A resume by every commit leaving the branch, as one set can have several oldest around a merge
 	if [ ${#OPT_CONTINUE} -gt 0 ] && [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ "$STATE_ALLOW_PUSHED" != 1 ]; then
-		local LEAVING=$(git rev-list --reverse "${W[-2]}..${W[-1]}" 2>/dev/null | head -1) ON
+		local LEAVING=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}") ON
 		[ -n "$LEAVING" ] && ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 		if [ -n "$ON" ]; then
 			_CLEANUP_HOOK=""
