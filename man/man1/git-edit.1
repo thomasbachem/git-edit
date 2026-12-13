@@ -156,7 +156,9 @@ that is itself pushed is named but never substituted, not even under
 which consents to rewriting the commit you named, not one inferred for you.
 Candidates are pruned by author date, which every rewrite preserves \(em where
 a single timestamp holds more than 100 commits, resolution only names a
-suggestion.
+suggestion. None is the commit's own ancestor: a rewrite never predates what
+it replaces, while the original a cherry\-pick re\-applied shares its author
+date, diff and subject.
 .IP \(bu 3
 Merge topology is preserved: the plumbing modes rebuild merge commits with
 their parents faithfully substituted, and the rebase\-based modes refuse a

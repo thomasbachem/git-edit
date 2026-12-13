@@ -122,8 +122,8 @@ _ST_RUN --onto=maint --base="$FT_X"
 _ST_EQ "a tag on a commit the run never replayed stays" "$RC:$(git rev-parse cut-x):$(git log --format=%s maint..main | paste -sd'|' -)" "0:$FT_X:FT f1"
 _ST_OUT_HAS "saying why" '^Not followed though edit.followTag names it – no commit this run made has its author, date and subject, and a match by its change alone moves nothing$'
 
-# An `--exec` dropping a tagged cherry-pick of an older commit keeps no
-# record of it, so the stale-SHA rule's match below the span moves nothing
+# An `--exec` dropping a tagged cherry-pick of an older commit keeps no record of it, and the
+# stale-SHA rule takes no match below the span – the original is the pick's ancestor, no rewrite
 _ST_PZ_NEW ft-exec-dup
 print -l a b > f.txt && git add f.txt && git commit -qm "FT base"
 print -l a x b > f.txt && git commit -qam "FT add x" && FT_X=$(git rev-parse HEAD)
@@ -133,7 +133,7 @@ FT_C=$(git rev-parse HEAD)
 _ST_PZ_C w.txt w "FT w"
 _ST_RUN --exec --base="$(git rev-parse HEAD)" -- git rebase -q --onto "$FT_C^" "$FT_C"
 _ST_EQ "a tag on a commit dropped unrecorded stays" "$RC:$(git rev-parse cut-d):$(git log --format=%s | paste -sd'|' -)" "0:$FT_C:FT w|FT revert x|FT add x|FT base"
-_ST_OUT_HAS "saying why" '^Not followed though edit.followTag names it – no commit this run made has its author, date and subject, and a match by its change alone moves nothing$'
+_ST_OUT_HAS "saying why" '^Not followed though edit.followTag names it – no commit this run made has its author, date and subject, and it has no counterpart to follow$'
 
 # A branch made from a pause holds the run's own rebuild – the branches the run read as it started
 # kept with the pause, so its resume in a new process still tells that rebuild for the run's own

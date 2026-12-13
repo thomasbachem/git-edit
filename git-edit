@@ -1089,7 +1089,7 @@ USAGE () {
 	ECHO_E "\e[0;94m       checked-out branch.\e[0m"
 	ECHO_E "\e[0;94m       Only the branch being rewritten moves: a tag or another branch left in the span is named\e[0m"
 	ECHO_E "\e[0;94m       with the command re-pointing it. A tag edit.followTag names follows the rewrite instead.\e[0m"
-	ECHO_E "\e[0;94m       A commit staled by an earlier rewrite resolves to its current identity when one\e[0m"
+	ECHO_E "\e[0;94m       A commit staled by an earlier rewrite resolves to its current identity when one later\e[0m"
 	ECHO_E "\e[0;94m       commit has the identical diff; otherwise it is refused. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       A name reading as two commits – a tag named like a SHA prefix or a branch – refuses.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
@@ -2212,7 +2212,8 @@ _CLEAN_MESSAGE () {
 
 # Finds the current identity of a rewritten commit, echoing "<sha> <how>" – an identical patch
 # id proves the same change and is acted on, while a fold keeps only the subject and is merely
-# suggested, both needing a unique match, with a pushed hit left to the pushed guard
+# suggested, both needing a unique match, with a pushed hit left to the pushed guard – never
+# one of its own ancestors, which no rewrite is, while a pick's original shares date, diff, subject
 _RESOLVE_STALE () {
 	# Args: <commit> [<tip>] – the history searched is `HEAD`'s unless a tip is named
 	local C=$1
@@ -2227,7 +2228,7 @@ _RESOLVE_STALE () {
 	local WANT=$(_PATCH_ID "$C")
 	if [ -n "$WHEN" ] && [ -n "$WANT" ]; then
 		local -a POOL
-		POOL=($(git log --format='%H %aI' "$TIP" 2>/dev/null \
+		POOL=($(git log --format='%H %aI' "$TIP" "^$C" 2>/dev/null \
 			| awk -v w="$WHEN" '$2 == w { print $1 }' | head -$((RESOLVE_SCAN_MAX + 1))))
 		if [ ${#POOL[@]} -gt 0 ] && [ ${#POOL[@]} -le $RESOLVE_SCAN_MAX ]; then
 			MATCHES=()
@@ -2246,7 +2247,7 @@ _RESOLVE_STALE () {
 	# and it arrives through the environment, as `-v` would read its backslashes as escapes
 	local SUBJECT=$(git log -1 --format='%s' "$C" 2>/dev/null)
 	if [ -n "$SUBJECT" ]; then
-		MATCHES=($(git log --format='%H%x09%s' "$TIP" 2>/dev/null \
+		MATCHES=($(git log --format='%H%x09%s' "$TIP" "^$C" 2>/dev/null \
 			| S=$SUBJECT awk '{ sha = $1; sub(/^[^\t]*\t/, ""); if ($0 == ENVIRON["S"]) print sha }'))
 		if [ ${#MATCHES[@]} -eq 1 ]; then
 			echo "${MATCHES[1]} subject"

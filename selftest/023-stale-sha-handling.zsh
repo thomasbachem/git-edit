@@ -45,17 +45,16 @@ _ST_RUN --amend-into="$OPTVAL"
 _ST_EQ "--amend-into resolves a stale target" "$RC" "0"
 _ST_OUT_HAS "--amend-into reports the substitution" 'current identity'
 _ST_EQ "fold landed on the resolved commit" "$(git show 'HEAD~1:folded.txt' 2>/dev/null)" "folded"
-# A resolved match on pushed history is named, never acted on – not even
-# under --allow-pushed, which consents to the named commit and not this one
 # A cherry-pick keeps both author date and diff, so it is the twin to beat
 git rm -q b.txt && git commit -qm "Remove beta"
 git cherry-pick "$(git rev-parse origin/main)" >/dev/null 2>&1
 local TWIN=$(git rev-parse HEAD)
-# Dropping the twin leaves the pushed original as the sole commit with that
-# diff, so the stale SHA resolves uniquely onto shared history
+# Dropping the twin leaves the pushed original as the sole commit with that diff – its
+# own ancestor, so no successor of it, and the stale SHA refuses rather than resolve there
+# (a pushed match that is a successor is scenario 354's)
 _ST_RUN -d -y "$TWIN"
 local TWIN_HEAD=$(git rev-parse HEAD)
 _ST_RUN -M --text="Should not land" --allow-pushed "$TWIN"
-_ST_EQ "pushed match refused under --allow-pushed" "$RC" "1"
-_ST_OUT_HAS "names the pushed match" 'already pushed'
+_ST_EQ "a pick's pushed original refused under --allow-pushed" "$RC" "1"
+_ST_OUT_HAS "as rewritten, naming no match" 'likely rewritten$'
 _ST_EQ "branch untouched" "$(git rev-parse HEAD)" "$TWIN_HEAD"
