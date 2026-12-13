@@ -18641,7 +18641,7 @@ _MERGE_TREE_TAKES_BASE () {
 
 # Folds by merging the fold into every commit from the target up instead of replaying the commits
 # above it – where later commits rewrote the lines beside the fold, a replay stops at each of
-# them, while a snapshot stops once per distinct content of the conflicted file
+# them, while a snapshot stops once per distinct content and mode of the conflicted file
 _AMEND_INTO_SNAPSHOT () {
 	if [ -n "$TEXT_VALUE" ]; then
 		PRINT_ERR "--snapshot takes no --text – fold first, then reword: git edit -M --text=\"…\" <sha>"
@@ -18687,6 +18687,19 @@ _SNAPSHOT_STAGES_AT () {
 	return 0
 }
 
+# Puts into `REPLY` what a resolution at <path> is recorded under – the commit's own entry, stage 2
+# of the caller's `STAGES`, as "<mode> <blob>", so a commit only changing the mode stops anew
+_SNAPSHOT_KEY_AT () {
+	# Args: <path>
+	local S
+	REPLY=""
+	_SNAPSHOT_STAGES_AT "$1"
+	for S in "${reply[@]}"; do
+		[[ "${S%%$'\t'*}" == *" 2" ]] && REPLY=${${S%%$'\t'*}% 2}
+	done
+	return 0
+}
+
 # Rebuilds each first-parent commit from the target up with the fold merged in, author and message
 # kept – `git merge-tree` against the pre-op tip as base carries a renamed path's fold to its old
 # name, and a conflict takes the resolution recorded for that path and content, or stops
@@ -18694,7 +18707,7 @@ _SNAPSHOT_BUILD () {
 	# Args: <resolution map> – reads `STATE_TARGET`, `STATE_ORIG_HEAD` and `STATE_FOLD`,
 	# sets `_SNAPSHOT_TIP`, or on a stop `_SNAPSHOT_ERA`, `_SNAPSHOT_TREE`
 	# and `_SNAPSHOT_STAGES`, and returns 2 on a stop, 1 on a refusal it has printed
-	local MAP=$1 C OUT RC TREE PARENT NEWC P BLOB LINE KEY IDX
+	local MAP=$1 C OUT RC TREE PARENT NEWC P BLOB LINE KEY OLD_KEY IDX
 	local -a ERAS MT_LINES STAGES PATHS PENDING SUBST NF
 	local -A RES SEEN
 	local FIRST_USE
@@ -18745,7 +18758,11 @@ _SNAPSHOT_BUILD () {
 			SUBST=()
 			FIRST_USE=false
 			for P in "${PATHS[@]}"; do
-				KEY=$P$'\t'$(git rev-parse "$C:$P")
+				_SNAPSHOT_KEY_AT "$P"
+				KEY=$P$'\t'$REPLY
+				# A pause from before the mode was keyed recorded the content alone
+				OLD_KEY=$P$'\t'${REPLY#* }
+				[ -z "${RES[$KEY]}" ] && [ -n "${RES[$OLD_KEY]}" ] && KEY=$OLD_KEY
 				if [ -n "${RES[$KEY]}" ]; then
 					SUBST+=("$P"$'\t'"${RES[$KEY]}")
 					[ -z "${SEEN[$KEY]}" ] && FIRST_USE=true
@@ -18809,7 +18826,7 @@ _SNAPSHOT_BUILD () {
 _SNAPSHOT_PAUSE () {
 	# Args: <worktree git dir>
 	local WT=$STATE_WORKTREE P
-	local -a PATHS=(${(u)_SNAPSHOT_STAGES[@]#*$'\t'})
+	local -a PATHS=(${(u)_SNAPSHOT_STAGES[@]#*$'\t'}) STAGES=("${_SNAPSHOT_STAGES[@]}")
 	local NULL_OID=${(l:${#_SNAPSHOT_ERA}::0:)}
 	git -C "$WT" checkout -qf --detach "$_SNAPSHOT_ERA" 2>/dev/null
 	if ! git -C "$WT" read-tree --reset -u "$_SNAPSHOT_TREE" 2>/dev/null || \
@@ -18821,7 +18838,8 @@ _SNAPSHOT_PAUSE () {
 	print -r -- "$_SNAPSHOT_TREE" >| "$1/git-edit-snapshot-tree"
 	print -r -- "$_SNAPSHOT_ERA" >| "$1/git-edit-snapshot-era"
 	for P in "${PATHS[@]}"; do
-		print -r -- "$P"$'\t'"$(git rev-parse "$_SNAPSHOT_ERA:$P")" >> "$1/git-edit-snapshot-pending"
+		_SNAPSHOT_KEY_AT "$P"
+		print -r -- "$P"$'\t'"$REPLY" >> "$1/git-edit-snapshot-pending"
 	done
 	# A hunk resolved at an earlier stop arrives pre-filled – that stop's own record,
 	# recorded at its continue, would otherwise count as this one's
@@ -18831,7 +18849,7 @@ _SNAPSHOT_PAUSE () {
 	_CLEANUP_HOOK=""
 	PRINT_ERR "Conflict merging the fold into ${_SNAPSHOT_ERA:0:7} – resolve in the worktree, stage it, then 'git edit --continue'"
 	_PRINT_COMMIT_LINE "$_SNAPSHOT_ERA" '  at: %h %s'
-	PRINT_TEXT "%s" 33 "The resolution serves every later commit carrying the same content, so each stops once."
+	PRINT_TEXT "%s" 33 "The resolution serves every later commit carrying the same content at the same mode, so each stops once."
 	PRINT_TEXT "Worktree: %s" 33 "$WT"
 	local UNMERGED_LIST=$(_PRINT_CONFLICT_DETAIL "$WT")
 	PRINT_TEXT "Or abort the operation: %s" 33 "git edit --abort"
