@@ -10208,11 +10208,11 @@ _MARKER_NAME () {
 }
 
 # Puts into `REPLY` the message git's autosquash gives <target> folding in <commit>s, oldest first
-# – an `amend!` naming it takes its place, a `squash!` adds its body – and into `reply` the
-# markers followed, failing where none changes the target's own
+# – an `amend!` naming it takes its place, a `squash!` or an `amend!` after one adds its body –
+# and into `reply` the markers followed, failing where none changes the target's own
 _SQUASH_MARKED_MESSAGE () {
 	# Args: <target> <commit>...
-	local TGT=$1 C ALL FIRST NAME BODY SUBJ MSG ORIG
+	local TGT=$1 C ALL FIRST NAME BODY SUBJ MSG ORIG SQUASHED=""
 	shift
 	SUBJ=$(git log -1 --format=%s "$TGT" 2>/dev/null)
 	MSG=$(git log -1 --format=%B "$TGT" 2>/dev/null | git stripspace)
@@ -10226,8 +10226,10 @@ _SQUASH_MARKED_MESSAGE () {
 		_MARKER_NAME "$FIRST" && NAME=$REPLY
 		_MARKER_NAMES "$TGT" "$SUBJ" "$NAME" || continue
 		BODY=$(print -r -- "${ALL#"$FIRST"}" | git stripspace)
+		# One with no body counts too, as git's `fixup -C` reads any squash before it
+		[[ "$FIRST" == squash* ]] && SQUASHED=1
 		[ -n "$BODY" ] || continue
-		if [[ "$FIRST" == amend* ]]; then MSG=$BODY; else MSG+=$'\n\n'$BODY; fi
+		if [[ "$FIRST" == amend* && -z "$SQUASHED" ]]; then MSG=$BODY; else MSG+=$'\n\n'$BODY; fi
 		reply+=("${FIRST%%!*}! ${C:0:7}")
 	done
 	(( ${#reply} )) && [ "$MSG" != "$ORIG" ] || return 1
