@@ -224,6 +224,14 @@ unset GIT_EDIT_PATH GIT_EDIT_VERIFIED GIT_EDIT_RERUN_BY GIT_EDIT_RERUN_PINS GIT_
 if [[ -n "$TMPDIR" && "$TMPDIR" != /* ]]; then
 	TMPDIR=${TMPDIR:A}
 fi
+# Here-documents, here-strings and `=(…)` go to zsh's `TMPPREFIX`, not `TMPDIR` – an unwritable one
+# runs no command, skipping a sequence editor's rewrite – so they follow a `TMPDIR` taking files,
+# one taking none left to zsh's own, as `--status` and `--abort` still answer there
+if [[ -d "${TMPDIR:-/tmp}" && -w "${TMPDIR:-/tmp}" ]]; then
+	# A caller's exported one kept for its commands
+	[[ ${(t)TMPPREFIX} == *-export* ]] && _CALLER_ENV+=("TMPPREFIX=$TMPPREFIX")
+	TMPPREFIX=${${TMPDIR:-/tmp}%/}/zsh
+fi
 
 # Cap on the commits a stale SHA's resolution computes a patch id for – the author date
 # filter ahead of it normally leaves a handful, so this only bites on imported or scripted
@@ -1577,6 +1585,14 @@ MKTEMP_DIR () {
 MKTEMP_FILE () {
 	local BASE="${TMPDIR:-/tmp}"
 	mktemp "${BASE%/}/$1.XXXXXX"
+}
+
+# Refuses an editor stand-in left unwritten – git runs an empty one as a success, a sequence
+# editor's todo then replayed as it stands, so the rewrite asked for would never happen
+_REFUSE_UNWRITTEN () {
+	# Args: <path of the script, empty where no temp file could be made>
+	PRINT_ERR "Could not write the editor script ${1:-in ${TMPDIR:-/tmp}} – check that TMPDIR is writable"
+	exit 1
 }
 
 # Prints <path> as `sh` reads one word, for a `GIT_EDITOR` or `GIT_SEQUENCE_EDITOR` stand-in
@@ -10134,6 +10150,7 @@ _REBASE_FROM_START () {
 		_RESOLVE_REAL_EDITOR || exit 1
 		FOLD_EDITOR=$(_FOLD_EDITOR_CMD "${(qq)_REAL_EDITOR}" "" strip tty)
 	fi
+	[ -n "$FOLD_EDITOR" ] || exit 1
 	[ "$FOLD_EDITOR" != true ] && _TEMP_FILES+=("$FOLD_EDITOR")
 	_REBASE_DRIVE "GIT_SEQUENCE_EDITOR=${(q)SEQ} GIT_EDITOR=${(q)$(_SH_WORD "$FOLD_EDITOR")} git ${ARGS[*]}" "$TEXT_FILE" "$EDITOR_MODE"
 	case $? in
@@ -15751,7 +15768,7 @@ GIT_AMEND_INTO () {
 	# span, another commit's included
 	local SEQ=$(MKTEMP_FILE git-edit-fold-seq)
 	_TEMP_FILES+=("$SEQ")
-	cat > "$SEQ" <<'SEQEOF'
+	cat > "$SEQ" <<'SEQEOF' || _REFUSE_UNWRITTEN "$SEQ"
 #!/bin/sh
 awk -v fix="$GIT_EDIT_FOLD_FIXUP" -v tgt="$GIT_EDIT_FOLD_TARGET" '
 	$1 == "pick" && length($2) >= 7 && index(fix, $2) == 1 { next }
@@ -19774,7 +19791,7 @@ _REORDER_CHECKS () {
 _ORDER_EDITOR () {
 	REPLY=$(MKTEMP_FILE git-edit-reorder-seq)
 	_TEMP_FILES+=("$REPLY")
-	cat > "$REPLY" <<'SEQEOF'
+	cat > "$REPLY" <<'SEQEOF' || _REFUSE_UNWRITTEN "$REPLY"
 #!/bin/sh
 awk -v order="$GIT_EDIT_REORDER_ORDER" '
 	BEGIN { n = split(order, O, " ") }
@@ -27092,7 +27109,7 @@ _FOLD_EDITOR_CMD () {
 	# Paths go in single-quoted – a repo living under an apostrophe would
 	# otherwise close the quote and leave a syntax error, which git reports
 	# only as a failed editor and abandons the commit over
-	cat > "$SCRIPT" <<-SH
+	cat > "$SCRIPT" <<-SH || _REFUSE_UNWRITTEN "$SCRIPT"
 		#!/bin/sh
 		# Written by git-edit for one rebase – \$1 is the message file git opened
 		STEP=\$(tail -1 ${(qq)DONE} 2>/dev/null)
