@@ -1446,7 +1446,8 @@ _TRAIL_FIRST () {
 _ADOPT_CHECKOUT_CONFIG () {
 	# Args: <worktree> <checkout>
 	[ -n "$_CONFIG_ADOPTED" ] && return 0
-	_CONFIG_ADOPTED=true
+	# The checkout kept, for a pause to record and its resume to adopt again
+	_CONFIG_ADOPTED=$2
 	local WT=$1 CO=$2 K HP GCD INC GPAT Q="'\\''"
 	local -i I N=0
 	local -a CL WL
@@ -23069,6 +23070,9 @@ _SAVE_STATE () {
 	SF=$(_STATE_FILE_PATH) || { PRINT_ERR "Not in a git repo"; return 1; }
 	local KV REF="" AT="" REPLAYED="" PAUSE_WT="" KEPT=""
 	local SAVE_VERIFY_CMD=${VERIFY_VALUE:-$STATE_VERIFY_CMD}
+	# The checkout whose config the run adopted, where a mode names none
+	# – else a resume, run elsewhere, would commit and sign as another checkout's identity
+	(( ${argv[(I)maindir=*]} )) || [ -z "$_CONFIG_ADOPTED" ] || set -- "$@" "maindir=$_CONFIG_ADOPTED"
 	# One key a line – a value holding a newline, a path's say, would read back as keys of its own
 	for KV in "$@"; do
 		_REFUSE_NEWLINE_NAMES "${KV#*=}"
@@ -29455,8 +29459,8 @@ if [ ${#OPT_CONTINUE} -gt 0 ]; then
 	if [ -n "$STATE_WORKTREE" ] && [ -d "$STATE_WORKTREE" ]; then
 		# Config added mid-pause reaches the existing worktree here – links
 		# are created only at worktree setup and re-ensuring is idempotent, while
-		# a mode that saved no maindir falls back to the worktree's own registration
-		_LINK_WORKTREE_EXTRAS "$STATE_WORKTREE" "${STATE_MAINDIR:-$(_WORKTREE_LIST -C "$STATE_WORKTREE" | LC_ALL=C sed -n '1s/^worktree //p')}"
+		# a pause saved before every mode kept its maindir takes the branch's checkout
+		_LINK_WORKTREE_EXTRAS "$STATE_WORKTREE" "${STATE_MAINDIR:-$(_BRANCH_CHECKOUT "$STATE_BRANCH" || _WORKTREE_LIST -C "$STATE_WORKTREE" | LC_ALL=C sed -n '1s/^worktree //p')}"
 		# A verify pause is not a content-edit pause – the result is already built, and both the
 		# re-verify and the restore below check out with `-f`, so work authored here would vanish
 		# Tracked files only, never a submodule pointer, or an unrelated dirty one refuses forever
