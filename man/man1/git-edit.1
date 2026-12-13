@@ -1494,10 +1494,11 @@ places the commits \fIcommand\fR adds on top there, as
 places its commit \(em a \fIcommand\fR that rewrote history instead refuses.
 .IP
 The pushed guard runs on the result here, since a wrapped \fIcommand\fR's
-targets are its own: a remote\-tracking ref that was an ancestor of the old tip
-and is not one of the new tip refuses the apply, naming that ref and the SHA
-the rewritten history sits at \(em addressable there, to apply deliberately or
-to inspect before re\-running under
+targets are its own: a commit leaving the branch that a remote\-tracking ref
+holds refuses the apply, wherever that ref's tip stands (behind the old tip,
+past it after a fetch, or on a branch of its own), naming that commit, the refs
+holding it and the SHA the rewritten history sits at \(em addressable there, to
+apply deliberately or to inspect before re\-running under
 .BR \-\-allow\-pushed .
 .IP
 A standing
