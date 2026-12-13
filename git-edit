@@ -3941,7 +3941,7 @@ _PRINT_REF_MOVE () {
 	_IS_ANCESTOR "$2" "$3" && ADVANCED=1
 	local ORPHANED_TAGS=""
 	[ -n "$ADVANCED" ] || ORPHANED_TAGS=$(comm -23 <(git for-each-ref refs/tags --merged "$2" --format='%(refname)' 2>/dev/null | sort) <(git for-each-ref refs/tags --merged "$3" --format='%(refname)' 2>/dev/null | sort))
-	local TAGREF TAG TAGSHA TVAL TSUBJ HIT TO RETAG TNOTE FNOTE
+	local TAGREF TAG TAGSHA TVAL TSUBJ HIT TO RETAG TNOTE FNOTE SIGLINE
 	local -a FOLLOW
 	# A re-run after a deferred signal finds the tags the first run moved no longer in the span
 	# – said again from what that run kept, as its output went unprinted
@@ -4013,9 +4013,15 @@ _PRINT_REF_MOVE () {
 		# tag object – a signature it can only make anew
 		RETAG="git tag -f $(_SHQ "$TAG")" TNOTE=""
 		if [ "$(git cat-file -t "$TAGREF" 2>/dev/null)" = tag ]; then
-			RETAG="git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' $(_SHQ "$TAGREF") | git tag -f -a -F - $(_SHQ "$TAG")"
-			TNOTE="An annotated tag – the command keeps its message"
-			[ -n "$(git for-each-ref --format='%(contents:signature)' "$TAGREF" 2>/dev/null)" ] && TNOTE+=", though not its signature: add -s to sign it anew"
+			# Its message read from the tag object:
+			# • Raw past the header, as `%(contents:subject)` joins a wrapped first paragraph
+			# • Verbatim, as `git tag`'s default cleanup drops every line opening on a `#`
+			# • Cut at the signature's first line, which git's own formats spell with no regex character
+			SIGLINE=${${(f)"$(git for-each-ref --format='%(contents:signature)' "$TAGREF" 2>/dev/null)"}[1]}
+			[[ "$SIGLINE" =~ '^-----BEGIN [A-Z ]+-----$' ]] || SIGLINE=""
+			RETAG="git cat-file tag $(_SHQ "$TAGREF") | LC_ALL=C sed '1,/^\$/d${SIGLINE:+;/^$SIGLINE\$/,\$d}' | git tag -f -a --cleanup=verbatim -F - $(_SHQ "$TAG")"
+			TNOTE="An annotated tag – the command keeps its message byte for byte, its tagger and date taken anew"
+			[ -n "$SIGLINE" ] && TNOTE+=", its signature dropped: add -s to sign it anew"
 		fi
 		TO=${${HIT%% *}:0:12}
 		case ${HIT#* } in

@@ -199,9 +199,9 @@ git tag -a -m "RL6 notes" rl6-tag HEAD~1 && git branch rl6-side HEAD~1
 _ST_RUN -M --text "RL6 b reworded" HEAD~1
 _ST_EQ "the reword lands" "$RC:$(git log -1 --format=%s HEAD~1)" "0:RL6 b reworded"
 _ST_OUT_HAS "the tag is offered its exact counterpart" '^Tag rl6-tag points into the rewritten span – re-point it to its counterpart, the same change: RL6 b$'
-_ST_OUT_HAS "with the command naming it" "git tag -f -a -F - rl6-tag $(git rev-parse --short=12 HEAD~1)\$"
+_ST_OUT_HAS "with the command naming it" "git tag -f -a --cleanup=verbatim -F - rl6-tag $(git rev-parse --short=12 HEAD~1)\$"
 _ST_OUT_HAS "as the branch is" "git branch -f rl6-side $(git rev-parse --short=12 HEAD~1)\$"
-eval "$(print -r -- "$OUT" | sed -n 's/^  \(git for-each-ref .*git tag -f -a -F - rl6-tag [0-9a-f]*\)$/\1/p')"
+eval "$(print -r -- "$OUT" | sed -n 's/^  \(git cat-file tag .*git tag -f -a --cleanup=verbatim -F - rl6-tag [0-9a-f]*\)$/\1/p')"
 _ST_EQ "which run re-points the annotated tag there" "$(git rev-parse "rl6-tag^{commit}"):$(git cat-file -t rl6-tag):$(git for-each-ref --format='%(contents:subject)' refs/tags/rl6-tag)" "$(git rev-parse HEAD~1):tag:RL6 notes"
 
 # A squash's member is named as squashed into the commit it went into – by a rebase and by plumbing

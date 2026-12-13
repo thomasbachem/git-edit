@@ -79,8 +79,8 @@ _ST_PZ_C a.txt a "EV8 a" && _ST_PZ_C b.txt b "EV8 b"
 git tag -a -m "EV8 release notes" v8 HEAD
 _ST_PZ_C c.txt c "EV8 c"
 _ST_RUN -d -y HEAD~2
-_ST_OUT_HAS "an annotated tag's hint keeps its message" 'git tag -f -a -F - v8'
-eval "$(print -r -- "$OUT" | sed -n 's/^  \(git for-each-ref .*git tag -f -a -F - v8 [0-9a-f]*\)$/\1/p')"
+_ST_OUT_HAS "an annotated tag's hint keeps its message" 'git tag -f -a --cleanup=verbatim -F - v8'
+eval "$(print -r -- "$OUT" | sed -n 's/^  \(git cat-file tag .*git tag -f -a --cleanup=verbatim -F - v8 [0-9a-f]*\)$/\1/p')"
 _ST_EQ "which re-points it as an annotated tag" "$(git cat-file -t v8):$(git for-each-ref --format='%(contents:subject)' refs/tags/v8)" "tag:EV8 release notes"
 # A path a hint pastes back holds its `!` single-quoted, the cd before it too
 mkdir -p "$TMP/ev9!dir" && cd "$TMP/ev9!dir" && git init -q -b main . && git config user.email p@x.invalid && git config user.name P
