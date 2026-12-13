@@ -1629,13 +1629,13 @@ EMIT_STATUS () {
 		UNCHECKED="nothing verified"
 	fi
 	_PRINT_DEFERRED_SIGNAL
-	# A tip or ref read empty once the branch moved – its git call ended
-	# by the signal the landing deferred – is the move the journal holds
+	# The new tip the run's move journaled, never the ref read again, which a peer may have moved on
+	# – and the ref too where its read came back empty, cut short by the signal the landing deferred
 	local NEW=$1 REF=$2
 	local -a JM=(${=_JOURNALED_MOVE})
-	if (( ${#JM} == 3 )) && [ -n "$_DEFERRED_SIGNAL" ]; then
-		[ -n "$REF" ] || REF=${JM[1]}
-		[ -n "$NEW" ] || [ "$REF" != "${JM[1]}" ] || NEW=${JM[3]}
+	if (( ${#JM} == 3 )); then
+		[ -n "$REF" ] || [ -z "$_DEFERRED_SIGNAL" ] || REF=${JM[1]}
+		[ "$REF" != "${JM[1]}" ] || NEW=${JM[3]}
 	fi
 	# What the run leaves to do, ahead of nothing but the trailer
 	_PRINT_TODO
