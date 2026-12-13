@@ -112,7 +112,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_ANCESTRY _ANCHORED _ANCHOR_INSERTS _INSERTED _MOVE_JOURNAL _MOVE_MARK _MOVING_REF _NAMED_ALONE _NAP_PID _NARROWED _RENORM_FLAGGED _STEP_FILES _STEP_HELD _STEP_TTY _TRAILER_CODE _MERGE_AHEAD_OFF _MERGES _MERGE_FILE_IDS _MISS_FILES _MISS_VERDICTS _MSG_CC _MSG_CLEANUP _MSG_PATH _MSG_PIN _MSG_TYPED _OFF _ONTO_FORK_HINT _OTHERS_RESYNCED _UNDONE_LINE _ONTO_FORK _ONTO_FORK_GUESSED _ONTO_DUPS _PAD _PAUSE_AT_START _PT_RAW _RACE_LOST _REAL_EDITOR _USAGE_POINT _TYPED_KEEP _UNWIND_PATH \
 	_REBUILT_VIA_REPLAY _RED _REFLOG_TAG _REF_STORAGE _REPLAY_FLAGS _REPLAY_PROBED _RERERE_DIR _RERERE_FORGET_RUN _RERERE_OPTOUT \
 	_RERERE_PRE _RERERE_SCOPE_OWNED _RERERE_STATE_FILE _RESOLVED_SHA _REWORDED_TARGET _REWORDED_TIP \
-	_REWRITES_GIT_DELIVERED _REWRITE_PAIRS _RUN_FATES _RUN_LOCK_HELD _SELF _SNAPSHOT_ERA _SNAPSHOT_RESOLVED_TREES \
+	_REWRITES_GIT_DELIVERED _REWRITE_PAIRS _RUN_FATES _RUN_LOCK_HELD _SELF _SHALLOW_READ _SNAPSHOT_ERA _SNAPSHOT_RESOLVED_TREES \
 	_SNAPSHOT_STAGES _SNAPSHOT_TIP _SNAPSHOT_TREE _SQUASHED_AT _SQUASH_GROUPS _SQUASH_OWN _START_DIR _STATE_ID _STATE_OWNED _STATE_PATH _STATE_READ _STATUS_EMITTED _STOP_GONE \
 	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRAIL_PUT_BACK _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
 	_VERIFY_NO_RESUME _VERIFY_IN_PLACE _VERIFY_RAN _WAITING _WHOLE_WHAT _SLOT_NEEDED _WAIT_STOP _RERERE_SCOPE_FILE _VERIFY_LOG_HELD _SLOT_WAIT_END TZA TZB ZA ZB \
@@ -2175,6 +2175,35 @@ _REMOTES_CONTAINING () {
 	git for-each-ref --contains "$1" --format='%(if)%(symref)%(then)%(else)%(refname:short)%(end)' refs/remotes 2>/dev/null | LC_ALL=C grep -a .
 }
 
+# A shallow clone's boundary commits, which git reads as roots – `_SHALLOW_LOAD` fills them
+typeset -gA _SHALLOW
+typeset -g _SHALLOW_READ=""
+
+# Reads the clone's boundary into `_SHALLOW`
+_SHALLOW_LOAD () {
+	[ -n "$_SHALLOW_READ" ] && return 0
+	_SHALLOW_READ=1
+	local DIR S
+	_FACT DIR rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+	[ -n "$DIR" ] && [ -s "$DIR/shallow" ] || return 0
+	for S in ${(f)"$(<"$DIR/shallow")"}; do [ -n "$S" ] && _SHALLOW[$S]=1; done
+	return 0
+}
+
+# Refuses rewriting a shallow clone's boundary commit, whatever `--allow-pushed` says – git reads it
+# as a root, so every engine would rebuild it with no parent, cutting the branch off its history
+_GUARD_SHALLOW () {
+	# Args: <commit>
+	local C
+	_SHALLOW_LOAD
+	(( ${#_SHALLOW} )) || return 0
+	C=$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null)
+	[ -n "$C" ] && (( ${+_SHALLOW[$C]} )) || return 0
+	PRINT_ERR "Commit ${C:0:7} is where this shallow clone's history ends – git reads it as a root, so a rewrite would cut it off the parents it names – nothing was done"
+	ECHO_E "\e[0;31m  Deepen the clone first: git fetch --deepen=<n>, or git fetch --unshallow for all of it.\e[0m" >&2
+	exit 1
+}
+
 # Prints a commit that leaves the branch as <old-tip> becomes <new-tip> and a remote-tracking ref
 # holds, nothing where none does – wherever that ref's tip stands, past the old tip or beside it
 _PUSHED_LEAVING () {
@@ -2197,8 +2226,9 @@ _PUSHED_LEAVING () {
 
 # Refuses a commit that already exists on a remote – guarding the oldest commit an operation
 # touches covers the whole span, since every descendant of an unpushed commit is unpushed too
-# Override with `--allow-pushed`
+# Override with `--allow-pushed` – never for a shallow clone's boundary commit
 _GUARD_UNPUSHED () {
+	_GUARD_SHALLOW "$1"
 	[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && return 0
 	local C=$1
 	local CONTAINING=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
@@ -11936,6 +11966,7 @@ _RESOLVE_PLACE () {
 	EXEC_PLACE_PIN=$EXEC_PLACE_ANCHOR
 	[ $EXEC_PLACE_KIND = after ] && [ "$EXEC_PLACE_ANCHOR" = "$(git rev-parse -q --verify HEAD 2>/dev/null)" ] && EXEC_PLACE_PIN=HEAD
 	if [ $EXEC_PLACE_KIND = before ] && ! EXEC_PLACE_BASE=$(git rev-parse -q --verify "$EXEC_PLACE_ANCHOR^" 2>/dev/null); then
+		_GUARD_SHALLOW "$EXEC_PLACE_ANCHOR"
 		PRINT_ERR "--before ${EXEC_PLACE_ANCHOR:0:7} would place it below the root commit"
 		exit 1
 	fi
@@ -12209,6 +12240,18 @@ GIT_EXEC () {
 			PRINT_TEXT "HEAD unchanged – nothing to apply." 33
 		fi
 		return 0
+	fi
+
+	# A shallow clone's boundary leaving the branch as a new root comes in is that boundary rebuilt
+	# with no parent, as `_GUARD_SHALLOW` refuses in every other mode, `--allow-pushed` or not
+	_SHALLOW_LOAD
+	if (( ${#_SHALLOW} )) && [ -n "$(git rev-list -n 1 --max-parents=0 "$NEW_HEAD" "^$ORIG_HEAD" 2>/dev/null)" ]; then
+		local CUT=$(git rev-list "$ORIG_HEAD" "^$NEW_HEAD" 2>/dev/null | LC_ALL=C grep -aFx -f <(print -rl -- ${(k)_SHALLOW}) | head -1)
+		if [ -n "$CUT" ]; then
+			PRINT_ERR "Command takes ${CUT:0:7}, where this shallow clone's history ends, off $BRANCH and brings in a root – cutting $BRANCH off the parents ${CUT:0:7} names – not applied"
+			ECHO_E "\e[0;31m  Rewritten history is at $NEW_HEAD – deepen the clone first: git fetch --deepen=<n>, or git fetch --unshallow for all of it.\e[0m" >&2
+			exit 1
+		fi
 	fi
 
 	# Pushed guard – checked on the result, since `--exec` cannot know its targets up front:
@@ -19000,6 +19043,7 @@ _SPLIT_GUARDS () {
 	_GUARD_REACHABLE "$X"
 	X=$_RESOLVED_SHA
 	if ! git rev-parse --verify "$X^" >/dev/null 2>&1; then
+		_GUARD_SHALLOW "$X"
 		PRINT_ERR "Cannot split the initial commit"
 		exit 1
 	fi
@@ -26523,6 +26567,7 @@ _READ_RECORDS () {
 			exit 1
 		fi
 		REC_SHAS+=("$sha")
+		_GUARD_SHALLOW "$sha"
 		if [ "$_check_pushed" = true ] && [ -z "${UNPUSHED[$sha]+x}" ]; then
 			_GUARD_UNPUSHED "$sha"
 		fi

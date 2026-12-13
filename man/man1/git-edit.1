@@ -174,7 +174,8 @@ Every run ends with a machine\-readable status trailer (see
 .BR "OUTCOME TRAILER" ),
 refuses to rewrite commits already on a remote unless
 .B \-\-allow\-pushed
-is given, and records its ref move in the branch reflog and a journal.
+is given, never rewrites a shallow clone's boundary commit, and records its ref
+move in the branch reflog and a journal.
 .PP
 It needs git 2.31 or later and refuses an older one outright. Every mode needs a
 checked\-out branch but
@@ -1722,6 +1723,8 @@ or
 checks again at its landing: commits pushed while a pause waited, or since
 the run an undo takes back, refuse there too unless it is given \(em a pause
 keeps the run's own.
+A shallow clone's boundary commit is never rewritten, given or not \(em git
+reads it as a root, so a rewrite would cut the branch off the history it names.
 .TP
 .B \-\-allow\-new\-path
 Let
