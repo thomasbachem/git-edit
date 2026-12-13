@@ -1473,7 +1473,13 @@ inside a fresh temporary worktree; the branch ref is CAS\-updated only if
 \fIcommand\fR moved HEAD. The escape hatch for cases the other modes do not
 cover. A commit it makes runs the repo's hooks, a relative
 .B core.hooksPath
-read from the checkout as every mode's worktree reads it.
+read from the checkout as every mode's worktree reads it. Its rebases move
+no other branch:
+.B rebase.updateRefs
+is pinned off for it, as for every rebase here, so a dry run or a refused
+apply leaves every branch where it was \(em an explicit
+.B \-\-update\-refs
+in \fIcommand\fR still moves them, before anything is checked.
 .IP
 \fIcommand\fR runs in the worktree's copy of the directory you run
 .B git edit

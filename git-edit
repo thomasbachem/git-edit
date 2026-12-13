@@ -12078,7 +12078,8 @@ GIT_EXEC () {
 	[ -z "$EXEC_LABEL" ] && PRINT_CMD "$(_SHQ "$@") # (in $RUN_DIR)"
 	# Its `HEAD` moves logged whatever the caller's config says, as the guard below reads them,
 	# and `GIT_PREFIX` set as git sets it for an alias – the caller's own place, from the top
-	( _CALLER_ENV_BACK; export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.logallrefupdates=true'"
+	# Its rebases move no other branch, as `rebase.updateRefs` would ahead of any gate
+	( _CALLER_ENV_BACK; export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.logallrefupdates=true' 'rebase.updateRefs=false'"
 		[ -z "$EXEC_LABEL" ] && export GIT_PREFIX=$RUN_PREFIX
 		cd "$RUN_DIR" || exit 1
 		"$@" )
