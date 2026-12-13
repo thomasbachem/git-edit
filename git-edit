@@ -117,7 +117,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRAIL_PUT_BACK _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
 	_VERIFY_NO_RESUME _VERIFY_IN_PLACE _VERIFY_RAN _WAITING _WHOLE_WHAT _SLOT_NEEDED _WAIT_STOP _RERERE_SCOPE_FILE _VERIFY_LOG_HELD _SLOT_WAIT_END TZA TZB ZA ZB \
 	_COUNTERPART_BY _FOLLOW_PATS _FOLLOW_READ _FOREIGN_READ _FOREIGN_TIPS _IDENTITY_WHY _ID_FOR _ID_NEW _ID_OLD _ID_OLD_N _RUN_PREMAP _TAGS_FOLLOWED _TAGS_FOLLOWED_FOR \
-	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET \
+	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET _SHALLOW_BLIND _SHALLOW_PAST \
 	AT AT_ALL AT_RES LATER MORE OUT PEER_AT PEERS_READ SHOWN _READ_STDIN _RERUN_ARGS _RERUN_DUE _RERUNS _GATE_GUARD _VERIFY_PASSED _VERIFY_PRIOR \
 	_RERUN_BY _RACE_NOTE _RERUN_BARRED _RERUN_PINS _RERUN_PINS_IN _RERUN_BASE _RERUN_PUT_BASE _FOLD_PATHS _FOLD_WORDS
 
@@ -2171,23 +2171,70 @@ _IS_PUSHED () {
 
 # Lists the remote-tracking branches holding <commit>, one a line, their `origin/HEAD` aliases left
 # out – through `for-each-ref`, as `git branch` lays its list out in a caller's columns and colors
+# – else in a shallow clone the one `_SHALLOW_HOLDER` names, as git's walk stops at the boundary
 _REMOTES_CONTAINING () {
-	git for-each-ref --contains "$1" --format='%(if)%(symref)%(then)%(else)%(refname:short)%(end)' refs/remotes 2>/dev/null | LC_ALL=C grep -a .
+	local H
+	git for-each-ref --contains "$1" --format='%(if)%(symref)%(then)%(else)%(refname:short)%(end)' refs/remotes 2>/dev/null | LC_ALL=C grep -a . && return 0
+	_SHALLOW_LOAD
+	(( ${#_SHALLOW} )) || return 1
+	H=$(_SHALLOW_HOLDER "$1") || return 1
+	print -r -- "${H%% *}"
 }
 
 # A shallow clone's boundary commits, which git reads as roots – `_SHALLOW_LOAD` fills them
 typeset -gA _SHALLOW
+typeset -ga _SHALLOW_PAST _SHALLOW_BLIND
 typeset -g _SHALLOW_READ=""
 
-# Reads the clone's boundary into `_SHALLOW`
+# Reads the clone's boundary into `_SHALLOW`, and past each a remote-tracking ref holds, the parents
+# its own object names, which git's grafted view hides – a present one's history followed down:
+# • `_SHALLOW_PAST` – "<parent> <ref>", one this clone has, so all it holds is pushed
+# • `_SHALLOW_BLIND` – "<boundary> <ref>", one with a parent the clone lacks
 _SHALLOW_LOAD () {
 	[ -n "$_SHALLOW_READ" ] && return 0
 	_SHALLOW_READ=1
-	local DIR S
+	local DIR S P R B BLIND
+	local -a TODO
+	local -A DONE
 	_FACT DIR rev-parse --path-format=absolute --git-common-dir 2>/dev/null
 	[ -n "$DIR" ] && [ -s "$DIR/shallow" ] || return 0
 	for S in ${(f)"$(<"$DIR/shallow")"}; do [ -n "$S" ] && _SHALLOW[$S]=1; done
+	for S in ${(k)_SHALLOW}; do
+		R=$(git for-each-ref --contains "$S" --format='%(if)%(symref)%(then)%(else)%(refname:short)%(end)' refs/remotes 2>/dev/null | LC_ALL=C grep -a . | head -1)
+		[ -n "$R" ] && TODO+=("$S $R")
+	done
+	while (( ${#TODO} )); do
+		S=${TODO[1]%% *} R=${TODO[1]#* } BLIND=""
+		TODO=("${(@)TODO[2,-1]}")
+		(( ${+DONE[$S]} )) && continue
+		DONE[$S]=1
+		# `cat-file` reads the object as written, grafts aside – never fetching a missing parent
+		for P in ${(f)"$(git cat-file commit "$S" 2>/dev/null | LC_ALL=C sed -n '/^$/q;s/^parent //p')"}; do
+			if GIT_NO_LAZY_FETCH=1 git cat-file -e "$P^{commit}" 2>/dev/null; then
+				_SHALLOW_PAST+=("$P $R")
+				for B in ${(f)"$(git rev-list "$P" 2>/dev/null | LC_ALL=C grep -aFx -f "$DIR/shallow")"}; do TODO+=("$B $R"); done
+			else
+				BLIND=1
+			fi
+		done
+		[ -n "$BLIND" ] && _SHALLOW_BLIND+=("$S $R")
+	done
 	return 0
+}
+
+# Prints the remote-tracking ref holding <commit> past a shallow clone's boundary, for one no ref
+# holds in git's view – "<ref>" where a parent past it holds it, "<ref> <boundary>" where it is not
+# above a boundary hiding parents the clone lacks, so it may lie below them – failing elsewhere
+_SHALLOW_HOLDER () {
+	local E
+	_SHALLOW_LOAD
+	for E in "${_SHALLOW_PAST[@]}"; do
+		_IS_ANCESTOR "$1" "${E%% *}" && { print -r -- "${E#* }"; return 0; }
+	done
+	for E in "${_SHALLOW_BLIND[@]}"; do
+		_IS_ANCESTOR "${E%% *}" "$1" || { print -r -- "${E#* } ${E%% *}"; return 0; }
+	done
+	return 1
 }
 
 # Refuses rewriting a shallow clone's boundary commit, whatever `--allow-pushed` says – git reads it
@@ -2222,6 +2269,13 @@ _PUSHED_LEAVING () {
 			return 0
 		fi
 	done
+	# A shallow clone's boundary hides from that walk what is pushed past it – asked of each
+	_SHALLOW_LOAD
+	(( ${#_SHALLOW} )) || return 0
+	for B in ${(f)"$(git rev-list --reverse "$1" "^$2" --not --remotes 2>/dev/null)"}; do
+		_SHALLOW_HOLDER "$B" >/dev/null && { print -r -- "$B"; return 0; }
+	done
+	return 0
 }
 
 # Refuses a commit that already exists on a remote – guarding the oldest commit an operation
@@ -2230,8 +2284,16 @@ _PUSHED_LEAVING () {
 _GUARD_UNPUSHED () {
 	_GUARD_SHALLOW "$1"
 	[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && return 0
-	local C=$1
+	local C=$1 H=""
 	local CONTAINING=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
+	# Held only maybe – no ref holds it in git's view, and a boundary hides whether one does
+	(( ${#_SHALLOW} )) && [ -n "$CONTAINING" ] && [ -z "$(git for-each-ref --count=1 --contains "$C" refs/remotes 2>/dev/null)" ] && \
+		H=$(_SHALLOW_HOLDER "$C")
+	if [[ "$H" == *' '* ]]; then
+		PRINT_ERR "Commit ${C:0:7} may already be pushed (on: ${H%% *}) – this shallow clone's history of ${H%% *} ends at ${${H#* }:0:7}, hiding whether it holds ${C:0:7}"
+		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
+		exit 1
+	fi
 	if [ -n "$CONTAINING" ]; then
 		PRINT_ERR "Commit ${C:0:7} is already pushed (on: $CONTAINING)"
 		ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to override.\e[0m" >&2
@@ -26544,9 +26606,11 @@ _READ_RECORDS () {
 	# locally, and a target that misses the set falls back to `_GUARD_UNPUSHED`
 	local -A UNPUSHED
 	local _check_pushed=false _u
+	# A shallow clone's walk misses what is pushed past its boundary, so there each asks the guard
+	_SHALLOW_LOAD
 	if [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ -n "$(git for-each-ref --count=1 refs/remotes 2>/dev/null)" ]; then
 		_check_pushed=true
-		for _u in ${(f)"$(git rev-list "$ORIG_HEAD" --not --remotes 2>/dev/null)"}; do
+		(( ${#_SHALLOW} )) || for _u in ${(f)"$(git rev-list "$ORIG_HEAD" --not --remotes 2>/dev/null)"}; do
 			UNPUSHED[$_u]=1
 		done
 	fi
