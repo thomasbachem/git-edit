@@ -159,6 +159,10 @@ a single timestamp holds more than 100 commits, resolution only names a
 suggestion. None is the commit's own ancestor: a rewrite never predates what
 it replaces, while the original a cherry\-pick re\-applied shares its author
 date, diff and subject.
+A \fIcommit\fR a branch, tag or remote branch still holds counts as orphaned
+only where the checked\-out branch held it once, by its reflog \(em one it
+never held is another line's commit, a cherry\-pick of it here a copy, so it
+is refused, naming where it lives and that copy, never acted on through it.
 .IP \(bu 3
 Merge topology is preserved: the plumbing modes rebuild merge commits with
 their parents faithfully substituted, and the rebase\-based modes refuse a

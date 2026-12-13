@@ -10,7 +10,7 @@ _ST_RUN -s="$EN_B" "$EN_D"
 _ST_EQ "a stale squash target lands every commit" "$RC:$(git log --format=%s | tr '\n' ' '):$(git cat-file -e HEAD:d.txt 2>/dev/null && echo kept)" "0:EN C EN B2 EN A :kept"
 git checkout -q -b en-side HEAD~1 && echo s > s.txt && git add s.txt && git commit -qm "EN side" && git checkout -q main
 _ST_RUN -s="$(git rev-parse en-side)" HEAD
-_ST_OUT_HAS "a target outside the branch refuses" 'not in HEAD.s history'
+_ST_OUT_HAS "a target outside the branch refuses" 'never in main.s history by its reflog'
 git branch -q -D en-side
 # A peer's rewrite between the run's reading of its commits and of the tip
 # refuses the run – it would have replayed the old commits back over the peer's

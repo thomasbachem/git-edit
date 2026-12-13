@@ -1090,7 +1090,8 @@ USAGE () {
 	ECHO_E "\e[0;94m       Only the branch being rewritten moves: a tag or another branch left in the span is named\e[0m"
 	ECHO_E "\e[0;94m       with the command re-pointing it. A tag edit.followTag names follows the rewrite instead.\e[0m"
 	ECHO_E "\e[0;94m       A commit staled by an earlier rewrite resolves to its current identity when one later\e[0m"
-	ECHO_E "\e[0;94m       commit has the identical diff; otherwise it is refused. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
+	ECHO_E "\e[0;94m       commit has the identical diff; otherwise it is refused, as is one another branch, tag or\e[0m"
+	ECHO_E "\e[0;94m       remote branch holds that this branch never held. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       A name reading as two commits – a tag named like a SHA prefix or a branch – refuses.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
 	ECHO_E "\e[0;94m       proven identical commit for commit. GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk.\e[0m"
@@ -2397,6 +2398,30 @@ _GUARD_REACHABLE () {
 
 	local -a RESOLVED
 	[ ${#GIT_EDIT_NO_RESOLVE} -eq 0 ] && RESOLVED=($(_RESOLVE_STALE "$SHA_C"))
+
+	# One a branch, tag or remote branch holds that this branch never held, by its reflog,
+	# is no stale SHA but another line's commit – no rewrite here orphaned it, and a match is a copy
+	local -a HOLDERS
+	HOLDERS=(${(f)"$(git for-each-ref --contains "$SHA_C" --format='%(if)%(symref)%(then)%(else)%(refname:short)%(end)' \
+		refs/heads refs/tags refs/remotes 2>/dev/null | LC_ALL=C grep -a . | head -3)"})
+	if (( ${#HOLDERS} )); then
+		local REF=$(_CURRENT_REF) NEVER
+		NEVER=$(git log -g --format='^%H' "$REF" -- 2>/dev/null | git rev-list -n 1 --ignore-missing --stdin "$SHA_C" 2>/dev/null) || NEVER=1
+		if [ -n "$NEVER" ]; then
+			local COPY=""
+			case ${RESOLVED[2]} in
+				(patch-id) COPY=", and ${RESOLVED[1]:0:12} here is a copy of it (identical diff)" ;;
+				(subject) COPY=", and ${RESOLVED[1]:0:12} here shares its subject" ;;
+			esac
+			PRINT_ERR "$WHAT ${C:0:7} ($SUBJECT) is on ${(j:, :)HOLDERS}, never in ${REF#refs/heads/}'s history by its reflog – no rewrite orphaned it$COPY"
+			if [ -n "$COPY" ]; then
+				ECHO_E "\e[0;31m  Name that commit to act on the copy, or check out ${HOLDERS[1]} to act on the original.\e[0m" >&2
+			else
+				ECHO_E "\e[0;31m  Check out ${HOLDERS[1]} to act on it there.\e[0m" >&2
+			fi
+			exit 1
+		fi
+	fi
 
 	# An inferred target never reaches pushed history, even under `--allow-pushed` – that flag
 	# consents to the commit the caller named, not to one resolved on its behalf, so where a
