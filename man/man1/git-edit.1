@@ -3089,7 +3089,7 @@ instead, inside
 .PP
 .nf
 .RS
-git edit \-\-exec \-\- zsh \-c '
+git edit \-\-exec \-\-base=<tip> \-\- zsh \-c '
   NEW=<base>
   for C in $(git rev\-list \-\-reverse <base>..HEAD); do
     git checkout \-qf $C && git clean \-qfd
@@ -3102,6 +3102,13 @@ git edit \-\-exec \-\- zsh \-c '
 .RE
 .fi
 .PP
+Its <tip> is the branch's tip as the sweep reads it,
+.BR "git rev\-parse HEAD" :
+the loop builds on <base>, below that tip, which
+.B \-\-exec
+refuses without
+.B \-\-base
+as dropping whatever sat above \(em a tip moved since refuses all the same.
 The transform applies to each commit's snapshot, so no step can conflict,
 and because the script ends with HEAD moved,
 .B \-\-exec
@@ -3126,10 +3133,8 @@ reads it, trailing newlines trimmed, or byte for byte from
 \(em ported to a language that keeps them,
 .B %B
 gains a blank line per pass, which the landing refuses. It leaves
-the committer date to the run, since a result carrying commits
-dated before it lands only under
-.BR \-\-base ,
-and stops at merge commits rather than flattening them. Conflict\-freedom
+the committer date to the run and stops at merge commits rather than
+flattening them. Conflict\-freedom
 cuts the other way too: a buggy transform lands on every commit uniformly
 and silently, so sweep the result before trusting it \(em run the tests per
 rebuilt commit, or diff each rebuilt tree against its source.
