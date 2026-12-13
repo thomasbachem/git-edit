@@ -2095,7 +2095,12 @@ the flag steps a recorded span down the same way. Refused together with
 .B \-\-no\-verify
 Skip a configured verification for this run \(em or, on
 .BR \-\-continue ,
-apply a rewrite whose verification failed.
+apply a rewrite whose verification failed. A pause keeps the run's decline
+for its resume, which a
+.B \-\-verify
+or
+.B \-\-verify\-span
+there lifts.
 .TP
 .B \-y, \-\-yes
 Auto\-confirm the drop/squash prompt. A squash asks on either route, plumbing

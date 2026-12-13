@@ -23684,8 +23684,9 @@ _LOAD_STATE () {
 	# The resuming or aborting run takes the pause over – `--status` only reads it
 	_STATE_OWNED=$SF
 	_STATE_ID=$(_PAUSE_KEYS <(print -r -- "$_STATE_READ"))
-	# A gate the paused run declined stays declined for the run resuming it
-	[ "$STATE_NO_VERIFY" = 1 ] && OPT_NO_VERIFY=(--no-verify)
+	# A gate the paused run declined stays declined for the run resuming it – bar one asking for a
+	# check on its command line, which `_NOTE_RESUME_VERIFY` records as the operation's gate again
+	[ "$STATE_NO_VERIFY" = 1 ] && [ ${#OPT_VERIFY} -eq 0 ] && [ ${#OPT_VERIFY_SPAN} -eq 0 ] && OPT_NO_VERIFY=(--no-verify)
 	# Adopt the paused run's rerere scope, so the finalizer diffs against
 	# the baseline from before the operation began – a state without one
 	# predates the scope, and an unknown baseline must never forget anything
@@ -23699,6 +23700,11 @@ _LOAD_STATE () {
 # The command first, so the tier sees it – a span tier with none refuses here, before anything is
 # rebuilt, as recorded it would refuse every plain resume and leave the pause a dead end
 _NOTE_RESUME_VERIFY () {
+	# A check asked for lifts the paused run's decline, which `_LOAD_STATE` then left unadopted
+	if [ "$STATE_NO_VERIFY" = 1 ] && [ ${#OPT_NO_VERIFY} -eq 0 ]; then
+		_STATE_NOTE "no_verify="
+		STATE_NO_VERIFY=""
+	fi
 	if [ -n "$VERIFY_VALUE" ] && [ "$VERIFY_VALUE" != "$STATE_VERIFY_CMD" ]; then
 		_STATE_NOTE "verify_cmd=$VERIFY_VALUE"
 		STATE_VERIFY_CMD=$VERIFY_VALUE
