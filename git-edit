@@ -19471,7 +19471,7 @@ _SPLIT_APPLY () {
 
 # Fills `reply` with <pathspec>s, one holding pattern characters made literal where it names a
 # path <where> holds – git matches it as a pattern as well, so `app/[id].tsx` takes `app/i.tsx`
-# beside it – and a pattern the caller meant, or magic given outright, left as it is
+# and `a\b.txt` `ab.txt` – and a pattern the caller meant, or magic given outright, left as is
 # A leading `:` no magic signature follows makes such a name too – git reads `:a.txt` as `a.txt`
 _LITERAL_FIRST () {
 	# Args: <"index", "tree:<tree-ish>" or commit> <pathspec>... – each read as the fold or split
@@ -19480,7 +19480,7 @@ _LITERAL_FIRST () {
 	shift
 	reply=()
 	for P in "$@"; do
-		if { [[ "$P" == :* && "$P" != :[\(/\!^]* ]] || [[ "$P" != :* && "$P" == *[\*\?\[]* ]]; } && \
+		if { [[ "$P" == :* && "$P" != :[\(/\!^]* ]] || [[ "$P" != :* && "$P" == *[\*\?\[\\]* ]]; } && \
 		   [ -n "$(case $AT in
 				(index) git ls-files -- ":(literal)$P"; git diff-index --cached --name-only HEAD -- ":(literal)$P" ;;
 				(tree:*) git rev-parse -q --verify "${AT#tree:}:./$P"; git diff-tree -r --name-only HEAD "${AT#tree:}" -- ":(literal)$P" ;;
