@@ -849,10 +849,17 @@ _ON_TERMINATION () {
 		# A further signal is ignored from here, as the exit trap ignores one
 		trap '' HUP INT TERM
 		# The index lock a step of its own held goes first – stopped there, it writes nothing more
-		[ -n "$_INDEX_LOCK_OWN" ] && rm -f "$_INDEX_LOCK_OWN.lock" && _INDEX_LOCK_OWN=""
-		_RESYNC_STRANDED_NOTE "${_MOVING_REF[1]}" "${_MOVING_REF[2]}" "${_MOVING_REF[3]}"
+		[ -n "$_INDEX_LOCK_OWN" ] && _UNLOCK_INDEX "$_INDEX_LOCK_OWN"
+		# Owed still where a locked index kept entries – by this run, the next taking it on once gone
+		local -i KEPT_LOCKED=0
+		_RESYNC_STRANDED_NOTE "${_MOVING_REF[1]}" "${_MOVING_REF[2]}" "${_MOVING_REF[3]}" || KEPT_LOCKED=1
 		RESYNC=$REPLY
-		_RESYNC_MARK_DONE "${_MOVING_REF[1]}" "${_MOVING_REF[2]}" "${_MOVING_REF[3]}"
+		if (( ! KEPT_LOCKED )); then
+			_RESYNC_MARK_DONE "${_MOVING_REF[1]}" "${_MOVING_REF[2]}" "${_MOVING_REF[3]}"
+		elif [ -n "$_MOVE_MARK" ]; then
+			_LOCK_MARK_SET
+			_RESYNC_MARK_PUT "$_MOVE_MARK" "${_MOVING_REF[1,3]} $_LOCK_MARK"
+		fi
 		# The checkout its sync had yet to bring along, named with the carry that does it
 		if [ -z "$_SYNC_DONE" ]; then
 			_STOPPED_CARRY "${_MOVING_REF[@]}"
@@ -2966,7 +2973,7 @@ _RECORD_REF_MOVE () {
 
 # Re-syncs the index entries a move from <old> to <new> stranded in <ref>'s
 # checkout, the index alone, putting into `REPLY` what a stop's one line says of it
-# – the entries re-synced, and the guarded step for those a locked index kept
+# – the entries re-synced, and the guarded step for those a locked index kept, failing then
 _RESYNC_STRANDED_NOTE () {
 	# Args: <ref> <old> <new> – reads the caller's `WHOLE_IDX`
 	local CO NOTE
@@ -2980,6 +2987,7 @@ _RESYNC_STRANDED_NOTE () {
 		NOTE+=" – index locked, so still staged as before it: $(_SOME_PATHS -q "${LOCKED[@]}") – once it is free, re-sync each still so: $REPLY$(_PATHS_CMD "git diff-index --cached --exit-code --name-only ${2:0:12}" "${LOCKED[@]}") && $(_PATHS_CMD "git restore --staged" "${LOCKED[@]}")"
 	fi
 	REPLY=$NOTE
+	(( ! ${#LOCKED} ))
 }
 
 # Puts into `REPLY` the file in the git dir of <ref>'s checkout naming the last
@@ -3052,7 +3060,7 @@ _RESYNC_OWED () {
 # `git edit:` one at its tip that no journal line holds – and re-syncs what it stranded, in one line
 # • Re-syncs too, once, where a journaled one's run was killed before its re-sync, as the mark
 #   proves by `_RESYNC_OWED` – as left so, its entries read as a staged revert of the move a peer's
-#   plain commit takes in
+#   plain commit takes in – owed still where a live peer's index lock kept any
 # • Under the journal's lock, never waited for, as its holder may be about to record that very
 #   move – never an undo's, which `--undo` finds already back, nor a legacy abort's
 # • An unjournaled one only where a run died holding that lock, as one killed mid-landing leaves
@@ -3126,8 +3134,8 @@ _ADOPT_KILLED_MOVE () {
 	# the lock goes, so no other run takes it on meanwhile
 	[ -n "$MARK" ] && _RESYNC_MARK_PUT "$MARK" "$REF $OLD $NEW $_LOCK_MARK"
 	_JOURNAL_UNLOCK "$JF"
-	_RESYNC_STRANDED_NOTE "$REF" "$OLD" "$NEW"
-	[ -n "$MARK" ] && _RESYNC_MARK_DONE "$REF" "$OLD" "$NEW" "$MARK"
+	# Done only where no locked index kept an entry – else owed by this run, taken on once it is gone
+	_RESYNC_STRANDED_NOTE "$REF" "$OLD" "$NEW" && [ -n "$MARK" ] && _RESYNC_MARK_DONE "$REF" "$OLD" "$NEW" "$MARK"
 	if [ -z "$JOURNALED" ]; then
 		PRINT_TEXT "A run moved %s but was stopped before recording it – journaled from the reflog: %s (%s → %s)%s" 33 \
 			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}" "$REPLY"
@@ -5770,25 +5778,44 @@ _RENORM_RESUME_CMD () {
 
 # Takes <index>'s lock – whoever creates `index.lock` owns the index until letting go,
 # created exclusively as git does, `noclobber` opening it `O_EXCL` – a peer mid-`add`,
-# or a `git status` refreshing it for a moment, waited out for ~5 s, failing past that
+# or a `git status` refreshing it for a moment, waited out for ~5 s, failing past that – naming
+# this run, which git never reads, so one a killed run left is told from a live one's and broken
 _LOCK_INDEX () {
 	# Args: <index file>
 	# ~2 s under the suite, past the 1 s its scenarios hold the lock for
 	local -i W=0 N=$(( ${GIT_EDIT_SELFTEST_DEPTH:-0} > 0 ? 20 : 50 ))
-	until ( setopt noclobber; : > "$1.lock" ) 2>/dev/null; do
-		(( ++W > N )) && return 1
+	# The caller's `REPLY` kept, which the mark's and a holder's start times go through
+	local REPLY
+	_LOCK_MARK_SET
+	# The run's own, so a stop meanwhile lets go of it rather than wait on it
+	# – named before the create, as the release takes only a lock naming this run
+	_INDEX_LOCK_OWN=$1
+	until ( setopt noclobber; print -r -- "$_LOCK_MARK" > "$1.lock" ) 2>/dev/null; do
+		# A dead run's asked after at the first try and each second on
+		(( W % 10 == 0 )) && _INDEX_LOCK_BREAK "$1.lock" && continue
+		(( ++W > N )) && { _INDEX_LOCK_OWN=""; return 1; }
 		sleep 0.1
 	done
-	# The run's own, so a stop meanwhile lets go of it rather than wait on it
-	_INDEX_LOCK_OWN=$1
 	return 0
 }
 
-# Lets go of <index>'s lock unless a stop did already – a peer may hold it since
+# Lets go of <index>'s lock where it is still this run's
+# – a stop may have let go of it already, and a peer may hold it since
 _UNLOCK_INDEX () {
 	# Args: <index file>
-	[ "$_INDEX_LOCK_OWN" = "$1" ] && rm -f "$1.lock"
+	[ -n "$_LOCK_MARK" ] && [ "$_INDEX_LOCK_OWN" = "$1" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && rm -f "$1.lock"
 	_INDEX_LOCK_OWN=""
+}
+
+# Breaks index lock <file> where a run holding it is gone – one naming a pid and its start
+# time, as `_LOCK_INDEX` writes, never an unmarked one, git's or a tool's, however old
+# Fails where it holds no such mark, its holder lives or it could not be broken
+_INDEX_LOCK_BREAK () {
+	# Args: <lock file>
+	local HOLDER="" REPLY
+	{ HOLDER=$(<"$1") } 2>/dev/null
+	[[ "$HOLDER" == <->' '?* && "$HOLDER" != *$'\n'* ]] && _HOLDER_GONE "$HOLDER" || return 1
+	_LOCK_BREAK "$1" && [ ! -e "$1" ]
 }
 
 # Resets each path's index entry to the checkout's `HEAD` where it still holds the entry this run
@@ -6110,12 +6137,7 @@ _SYNCS_CHECKOUT () {
 		return 1
 	fi
 	# An index held past the wait takes none of the sync's writes
-	# – waited out as `_WAIT_INDEX_UNLOCKED` does, its path asked once
-	local LOCK
-	_FACT LOCK -C "$1" rev-parse --path-format=absolute --git-path index.lock 2>/dev/null
-	local -i W=0 N=$(( ${GIT_EDIT_SELFTEST_DEPTH:-0} > 0 ? 20 : 50 ))
-	while [ -n "$LOCK" ] && [ -e "$LOCK" ] && (( ++W <= N )); do sleep 0.1; done
-	if [ -n "$LOCK" ] && [ -e "$LOCK" ]; then
+	if ! _WAIT_INDEX_UNLOCKED "$1"; then
 		_SYNC_WHY="its index was locked by another run past the wait"
 		return 1
 	fi
@@ -8240,12 +8262,18 @@ _SYNC_TWO_TREE () {
 
 # Waits ~5 s for <checkout>'s index lock to go – a peer's `git add`,
 # or a `git status` refreshing it – ~2 s under the suite, as `_LOCK_INDEX` does
+# Fails where it is held past that
 _WAIT_INDEX_UNLOCKED () {
 	# Args: <checkout>
 	local LOCK
 	_FACT LOCK -C "$1" rev-parse --path-format=absolute --git-path index.lock 2>/dev/null
 	local -i W=0 N=$(( ${GIT_EDIT_SELFTEST_DEPTH:-0} > 0 ? 20 : 50 ))
-	while [ -n "$LOCK" ] && [ -e "$LOCK" ] && (( ++W <= N )); do sleep 0.1; done
+	while [ -n "$LOCK" ] && [ -e "$LOCK" ]; do
+		# A dead run's asked after at the first try and each second on, as `_LOCK_INDEX` does
+		(( W % 10 == 0 )) && _INDEX_LOCK_BREAK "$LOCK" && break
+		(( ++W > N )) && return 1
+		sleep 0.1
+	done
 	return 0
 }
 

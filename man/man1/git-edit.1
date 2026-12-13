@@ -3292,10 +3292,16 @@ then done, in a
 file in the checkout's git dir, and a journaled move at the tip that the mark
 names as owed by a run that is gone is re\-synced once, in one line \(em as is
 one the mark doesn't name where it names the move before it on that branch
-and the run that died held the journal's lock. A mark naming another branch, a
-switch in that checkout, or none, proves nothing, so a revert staged by hand
+and the run that died held the journal's lock. Where another's index lock keeps
+it from running, the re\-sync stays owed, the next run taking it on. A mark
+naming another branch, a switch in that checkout, or none, proves nothing, so a
+revert staged by hand
 after a landing that finished is never touched, nor after a move by a
 git\-edit before 1.8.0, which marks nothing and re\-synced its own.
+The index lock a run takes for its re\-sync and sync names it by pid and start
+time, as the journal's does, so one a killed run left is broken by the next run
+that meets it once that run is gone \(em never one naming no holder, as git or
+another tool takes it, however old.
 .SH CONFIGURATION
 .TP
 .B edit.worktreeLink
