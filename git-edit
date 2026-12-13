@@ -18963,6 +18963,7 @@ _CONTINUE_SNAPSHOT () {
 		local ERA=""
 		[ -s "$GD/git-edit-snapshot-era" ] && ERA=$(<"$GD/git-edit-snapshot-era")
 		_GUARD_RESOLUTION_CLEAN "$WT" "$ERA" "$STATE_FOLD"
+		_GUARD_STOP_MODES "$WT" "$STATE_ORIG_HEAD" "$STATE_FOLD" "${ERA:-HEAD}"
 		# Staging beyond the stopped paths would never reach a commit
 		# – the snapshot takes their resolutions alone – so it refuses rather than drop it
 		local -a STOPPED EXTRA
@@ -25167,12 +25168,18 @@ _TREE_MODES () {
 # without its executable bit, which every commit above then inherits, surfacing only in the
 # landing's mode note – `--allow-mode-change` on the continue keeps it, for the landing too
 _GUARD_STOP_MODES () {
-	local WT=$1
-	local GITDIR=$(git -C "$WT" rev-parse --git-dir 2>/dev/null)
-	local STOPPED=$(cat "$GITDIR/rebase-merge/stopped-sha" 2>/dev/null)
-	[ -z "$STOPPED" ] && return 0
+	# Args: <worktree> [<base> <theirs> <ours>] – a snapshot stop's merge, a replay's stop by default
+	local WT=$1 BASE_AT THEIRS_AT OURS_AT=HEAD WHOSE="the replay" WHAT="the replayed commit"
+	if [ $# -ge 4 ]; then
+		BASE_AT=$2 THEIRS_AT=$3 OURS_AT=$4 WHOSE="the merge" WHAT="the merge"
+	else
+		local GITDIR=$(git -C "$WT" rev-parse --git-dir 2>/dev/null)
+		local STOPPED=$(cat "$GITDIR/rebase-merge/stopped-sha" 2>/dev/null)
+		[ -z "$STOPPED" ] && return 0
+		BASE_AT="$STOPPED^" THEIRS_AT=$STOPPED
+	fi
 	local -a PATHS
-	PATHS=( ${(0)"$(git -C "$WT" diff --cached --name-only -z 2>/dev/null)"} )
+	PATHS=( ${(0)"$(git -C "$WT" diff --cached --name-only -z "$OURS_AT" 2>/dev/null)"} )
 	[ ${#PATHS[@]} -eq 0 ] && return 0
 	# One index read and three tree reads for every staged path
 	# – a large commit's stop stages hundreds, and a read per path would take seconds
@@ -25185,16 +25192,16 @@ _GUARD_STOP_MODES () {
 		# "<mode> <blob> <stage>\t<path>" – stage 0 only, an unmerged path holds no resolution yet
 		[[ "${E%%$'\t'*}" == *" 0" ]] && STAGED[${E#*$'\t'}]=${E%% *}
 	done
-	MODES=$(_TREE_MODES "$WT" "$STOPPED^" "${SPEC[@]}"); [ -n "$MODES" ] && BASE=( ${(0)MODES} )
-	MODES=$(_TREE_MODES "$WT" "$STOPPED" "${SPEC[@]}"); [ -n "$MODES" ] && THEIRS=( ${(0)MODES} )
-	MODES=$(_TREE_MODES "$WT" HEAD "${SPEC[@]}"); [ -n "$MODES" ] && OURS=( ${(0)MODES} )
+	MODES=$(_TREE_MODES "$WT" "$BASE_AT" "${SPEC[@]}"); [ -n "$MODES" ] && BASE=( ${(0)MODES} )
+	MODES=$(_TREE_MODES "$WT" "$THEIRS_AT" "${SPEC[@]}"); [ -n "$MODES" ] && THEIRS=( ${(0)MODES} )
+	MODES=$(_TREE_MODES "$WT" "$OURS_AT" "${SPEC[@]}"); [ -n "$MODES" ] && OURS=( ${(0)MODES} )
 	local -a BAD BADPATHS FIX
 	local P WANTED
 	for P in "${PATHS[@]}"; do
 		[ -z "${STAGED[$P]}" ] && continue
 		WANTED=$(_MERGED_MODE "${BASE[$P]}" "${THEIRS[$P]}" "${OURS[$P]}")
 		if [ -n "$WANTED" ] && [ "${STAGED[$P]}" != "$WANTED" ]; then
-			BAD+=("$P: staged ${STAGED[$P]}, the replay carries $WANTED")
+			BAD+=("$P: staged ${STAGED[$P]}, $WHOSE carries $WANTED")
 			BADPATHS+=("$P")
 			# Worktree and index both – an index set on its own leaves an unstaged mode change,
 			# which `git rebase --continue` reads as conflicts still to resolve, and `git add`'s
@@ -25215,7 +25222,7 @@ _GUARD_STOP_MODES () {
 		return 0
 	fi
 	_CLEANUP_HOOK=""
-	PRINT_ERR "The staged resolution changes a file mode the replayed commit does not – a file written anew and staged without its executable bit?"
+	PRINT_ERR "The staged resolution changes a file mode $WHAT does not – a file written anew and staged without its executable bit?"
 	printf '%s\n' "${BAD[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}  /;s/\$/${_OFF}/" >&2
 	ECHO_E "\e[0;31m  Restore it, then 'git edit --continue' – or pass --allow-mode-change to keep it:\e[0m" >&2
 	printf '%s\n' "${FIX[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}    /;s/\$/${_OFF}/" >&2
