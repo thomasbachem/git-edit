@@ -93,7 +93,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	PAIRED PARSE_MSG PEELED PINNED PREV_NEW PREV_OLD Q_BY Q_NEW Q_ON Q_OUT Q_PATH RAW_TEXT_VALUE REBASE_OUT REBUILT REC_SHAS \
 	REORDER_NEW_HEAD REORDER_REF RESET_DONE \
 	RESET_KEPT RESET_LOCKED RESET_SPARSE RESOLVE_SCAN_MAX RESUME_ABSORBS RESUME_FLAG RESUME_GD RESUME_GOT RESUME_HEAD RESUME_STRAY \
-	RESUME_WT_GD RESYNCED S SCRIPT_INITIAL_HEAD SELFTEST_DIR SELFTEST_JOBS SELFTEST_SCOPE SHA STANDALONE_GOT STEP_FROM STEP_TO \
+	RESUME_WT_GD RESYNCED S SCRIPT_INITIAL_HEAD SELFTEST_DIR SELFTEST_JOBS SELFTEST_SCOPE SHA STANDALONE_GOT STANDALONE_OPT STEP_FROM STEP_TO \
 	SPLIT_NEW_HEAD SPLIT_REF SPLIT_TARGET SQUASH_HAS_EQUALS ST STATE_ACTION STATE_ACTOR SUBJECT_APART SUBJECT_GOT SUBJECT_VALUE \
 	STATE_ALLOW_MODE_CHANGE STATE_ALLOW_PUSHED STATE_AMENDED STATE_BELOW STATE_BRANCH STATE_CAPTURE STATE_CAUGHT STATE_DEPTH STATE_DROPPED STATE_FILES \
 	STATE_FIXUP STATE_FOLD STATE_FORK STATE_HEAD_WITH_FIXUP STATE_MAINDIR STATE_MARKED STATE_MESSAGE \
@@ -29903,18 +29903,19 @@ if [ ${#OPT_UNDO} -gt 0 ] || [ ${#OPT_STATUS} -gt 0 ] || [ ${#OPT_CARRY} -gt 0 ]
 		fi
 		exit 1
 	fi
-	# Nor does either read a placement, a confirmation or, `--status`, a check
-	# – `--verify` beside `--undo` left to that run's own check
-	if [ ${#OPT_UNDO} -gt 0 ] || [ ${#OPT_STATUS} -gt 0 ]; then
+	# Nor do `--undo`, `--status` and `--carry` read a placement, a confirmation or a check
+	# – `--verify` beside `--undo` left to its own refusal above
+	if [ ${#OPT_UNDO} -gt 0 ] || [ ${#OPT_STATUS} -gt 0 ] || [ ${#OPT_CARRY} -gt 0 ]; then
+		STANDALONE_OPT=${STANDALONE_GOT[1]}
 		STANDALONE_GOT=()
-		for STRAY_OPT STRAY_ARR in --at OPT_AT --after OPT_AFTER --before OPT_BEFORE -y OPT_YES --verify OPT_VERIFY; do
-			[ "$STRAY_OPT" = --verify ] && [ ${#OPT_UNDO} -gt 0 ] && continue
+		for STRAY_OPT STRAY_ARR in --at OPT_AT --after OPT_AFTER --before OPT_BEFORE -y OPT_YES --verify OPT_VERIFY --verify-span OPT_VERIFY_SPAN; do
+			[[ $STRAY_OPT == --verify* ]] && [ ${#OPT_UNDO} -gt 0 ] && continue
 			(( ${#${(P)STRAY_ARR}} )) && STANDALONE_GOT+=("$STRAY_OPT")
 		done
 		if (( ${#STANDALONE_GOT} )); then
 			_USAGE_POINT=1
-			PRINT_ERR "${${OPT_UNDO:+--undo}:---status} never reads ${(j: or :)STANDALONE_GOT}, so nothing was done"
-			ECHO_E "\e[0;31m  Run it by itself: git edit ${${OPT_UNDO:+--undo}:---status}\e[0m" >&2
+			PRINT_ERR "$STANDALONE_OPT never reads ${(j: or :)STANDALONE_GOT}, so nothing was done"
+			ECHO_E "\e[0;31m  Run it by itself: git edit ${STANDALONE_OPT}${OPT_CARRY[1]#--carry}\e[0m" >&2
 			exit 1
 		fi
 	fi

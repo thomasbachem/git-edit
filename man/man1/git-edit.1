@@ -2219,8 +2219,12 @@ set, a run made under another label, or none, is refused too. A placement
 flag or
 .B \-y
 beside it refuses, as it reads neither, as each does beside
-.BR \-\-status ,
+.B \-\-status
+and
+.BR \-\-carry ,
 .B \-\-verify
+and
+.B \-\-verify\-span
 too.
 .IP
 Each tag the run moved under
@@ -2288,7 +2292,14 @@ Merge the checkout's uncommitted edits onto what a rewrite landed, for each
 path it changed whose file holds edits on the pre\-rewrite content. These
 are the files a landing that could not bring the checkout along names, or a
 sync's conflict left, as taking the rewrite back if committed whole. One run
-leaves the checkout at what landed, the caller's edits merged on top.
+leaves the checkout at what landed, the caller's edits merged on top. It builds
+nothing to check or place, so a placement flag,
+.BR \-y ,
+.B \-\-verify
+or
+.B \-\-verify\-span
+beside it refuses, as beside
+.BR \-\-status .
 .IP
 A renamed file's edits move to its new path, also where the checkout holds
 that path exactly as the rewrite landed it, or as the old one's own file (a
