@@ -2739,6 +2739,17 @@ that brings it along.
 Each run holds its checkout's sync from just before its ref move to the end of
 that sync, so a run landing a second later waits for it, up to 30 s.
 .PP
+Across the ref move itself it holds the checkout's index lock too, the index
+entries the move strands re\-synced in that same hold, so a peer's plain
+.B "git commit"
+at that moment fails on the lock rather than commit those entries as a staged
+revert of what landed. The lock is held for that alone, about a tenth of a
+second, never through the sync's merges and file writes, and not at all for a
+move leaving the tree as it was, a reword's say. Where another process holds
+it past the wait, about 5 s, the move lands all the same \(em no peer commits
+while that lock is held \(em its sync re\-syncing the entries once it is free,
+naming those it can't reach, as below.
+.PP
 Where the sync can't run \(em a checkout halfway through a merge, rebase or
 cherry\-pick, its index locked by another run past the wait, the other run's
 sync held past its wait, or the branch checked out elsewhere than the run
@@ -3358,7 +3369,8 @@ already finds back where it went, nor an older build's
 move, and only where the run that died held
 that lock, as a run of 1.8.0 or later holds it across its move, or once the entry is
 15 s old, as a git\-edit before 1.8.0 journals its move up to 5 s after making
-it. Killed after journaling its move but before its index re\-sync, a run
+it. Killed after journaling its move but before an index re\-sync a locked index
+kept from its move, a run
 leaves that re\-sync to the next run likewise: each landing marks it owed,
 then done, in a
 .I git\-edit\-resynced

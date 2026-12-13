@@ -141,15 +141,16 @@ _ST_EQ "staging in a path's way stays, the path not written" "$(git show :d):$([
 _ST_OUT_HAS "named with what is in its way" 'd/n.txt – '
 git worktree remove --force "$TMP/sy5-wt"
 
-# Two landings a second apart on one file: the second waits for the first's sync, which a stand-in
-# holds between its read and its write, and the file ends with both changes and nothing uncommitted
+# Two landings a second apart on one file: the second waits for the first's sync, which a
+# stand-in holds between its read of the index and its write – past the move's own read of a
+# copy – and the file ends with both changes and nothing uncommitted
 _ST_PZ_NEW sy6
 print -l 1 2 3 4 5 6 > f.txt && git add -A && git commit -qm "SY6 base"
 git worktree add -q -b one "$TMP/sy6-one" main 2>/dev/null
 git worktree add -q -b two "$TMP/sy6-two" main 2>/dev/null
 ( cd "$TMP/sy6-one" && sed -i.bak 's/^2$/2 one/' f.txt && rm -f f.txt.bak && git commit -qam "SY6 one" )
 ( cd "$TMP/sy6-two" && sed -i.bak 's/^5$/5 two/' f.txt && rm -f f.txt.bak && git commit -qam "SY6 two" )
-_SY_STAND_IN "$TMP/sy6-git" '*" ls-files -v -z "*' "rm -f ${(q)TMP}/sy6-git/arm; : > ${(q)TMP}/sy6-in; ${(q)TMP}/st-hold ${(q)TMP}/sy6-go"
+_SY_STAND_IN "$TMP/sy6-git" '*" ls-files -v -z "*' "[ \"\${GIT_INDEX_FILE#*index.git-edit.}\" != \"\$GIT_INDEX_FILE\" ] || { rm -f ${(q)TMP}/sy6-git/arm; : > ${(q)TMP}/sy6-in; ${(q)TMP}/st-hold ${(q)TMP}/sy6-go; }"
 : > "$TMP/sy6-git/arm"
 ( PATH="$TMP/sy6-git:$PATH" GIT_EDIT_NO_AUTO_OPEN=1 "$SELF" --land=one </dev/null > "$TMP/sy6.1" 2>&1 ) &
 SY_PID=$!

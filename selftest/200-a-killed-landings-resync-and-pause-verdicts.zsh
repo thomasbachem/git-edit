@@ -20,6 +20,7 @@ _P200_AS () {
 }
 
 # A whole-file commit SIGKILLed at its first git call once the journal holds its move
+# – a peer's index lock held past the wait as it moved, so the entries it strands are still owed
 _ST_PZ_NEW m200a
 printf 'f1\nf2\n' > F && print -r -- b > B.txt && git add -A && git commit -qm "M200 base"
 M2_BASE=$(git rev-parse HEAD)
@@ -35,11 +36,13 @@ mkdir -p "$TMP/m200-bin"
 } > "$TMP/m200-bin/git"
 chmod +x "$TMP/m200-bin/git"
 : > "$TMP/m200-arm"
+: > .git/index.lock
 PATH="$TMP/m200-bin:$PATH" GIT_EDIT_ACTOR=A GIT_EDIT_NO_AUTO_OPEN=1 "$SELF" --commit --text "M200 f3" -- F </dev/null >/dev/null 2>&1 &
 M2_P=$!
 M2_I=0; until [ -e "$TMP/m200-in" ] || ! kill -0 $M2_P 2>/dev/null || (( ++M2_I > 1200 )); do sleep 0.1; done
 kill -9 $M2_P
 wait $M2_P
+rm -f .git/index.lock
 : > "$TMP/m200-go"
 M2_I=0; until [ -e "$TMP/m200-out" ] || (( ++M2_I > 1200 )); do sleep 0.1; done
 M2_TIP=$(git rev-parse HEAD)

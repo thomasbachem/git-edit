@@ -43,8 +43,9 @@ printf '#style bold\nHello world\n' > r.doc && git add r.doc && H9_P=$(git rev-p
 eval "${H9_U:-false}" && eval "${H9_S:-false}" >/dev/null
 _ST_EQ "and keeps a peer's staging only a textconv view hides" "$(git rev-parse :r.doc)" "$H9_P"
 
-# A move SIGKILLed once journaled, its re-sync left to the next run – there the index is locked,
-# and the step printed for later keeps a peer's staging that view hides, re-syncing one as before
+# A move SIGKILLed once journaled, its re-sync left to the next run – a peer's index
+# lock held past the wait as it moved – there the index is locked, and the step
+# printed for later keeps a peer's staging that view hides, re-syncing one as before
 _P209_REPO h209c
 printf '#style plain\nHello\n' > r.doc && git add -A && git commit -qm "H9C base"
 H9_B=$(git rev-parse HEAD)
@@ -60,11 +61,13 @@ mkdir -p "$TMP/h209-bin"
 } > "$TMP/h209-bin/git"
 chmod +x "$TMP/h209-bin/git"
 : > "$TMP/h209-arm"
+: > .git/index.lock
 PATH="$TMP/h209-bin:$PATH" GIT_EDIT_NO_AUTO_OPEN=1 "$SELF" --commit --text "H9C world" -- r.doc </dev/null >/dev/null 2>&1 &
 H9_K=$!
 H9_I=0; until [ -e "$TMP/h209-in" ] || ! kill -0 $H9_K 2>/dev/null || (( ++H9_I > 1200 )); do sleep 0.1; done
 kill -9 $H9_K
 wait $H9_K
+rm -f .git/index.lock
 : > "$TMP/h209-go"
 H9_I=0; until [ -e "$TMP/h209-out" ] || (( ++H9_I > 1200 )); do sleep 0.1; done
 : > .git/index.lock

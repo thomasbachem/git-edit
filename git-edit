@@ -107,9 +107,9 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	WHOLE_TREE WORKTREE_DIR WT_DEFAULT WT_HASH WT_OURS _ACTOR _ACTOR_ID _ACTOR_MAPPED _ACTOR_NAME _AT_PROMPT _BANNER_REPO \
 	_CALLER_ENV _CALLER_GCP _CALLER_GCP_SET _CAPTURE_DIR _CAPTURE_EXEC _CAPTURE_EXEC_ARGS \
 	_CAPTURE_PINS _CAPTURE_PIN_ARGS _CAPTURE_REWRITES _CLEANUP_HOOK _COLOR _CONFIG_ADOPTED \
-	_ALONE _AMBIGUOUS_CLEAR _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_LOCK_OWN _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ \
+	_ALONE _AMBIGUOUS_CLEAR _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_HOLD _INDEX_LOCK_OWN _INDEX_PENDING _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ \
 	_LANDED_MOVE _LANDING _LAND_ALIKE _LAND_CAUGHT _LAND_FORK _LAND_FORK_HOW _LAND_GONE _LAND_HELD_FORM _LAND_OWN _LAST_ERROR _LITB _LOCK_MARK _JOURNALED_MOVE _MODE_STRAY_AT \
-	_ANCESTRY _ANCHORED _ANCHOR_INSERTS _INSERTED _MOVE_JOURNAL _MOVE_MARK _MOVING_REF _NAMED_ALONE _NAP_PID _NARROWED _RENORM_FLAGGED _STEP_FILES _STEP_HELD _STEP_TTY _TRAILER_CODE _MERGE_AHEAD_OFF _MERGES _MERGE_FILE_IDS _MISS_FILES _MISS_VERDICTS _MSG_CC _MSG_CLEANUP _MSG_PATH _MSG_PIN _MSG_TYPED _OFF _ONTO_FORK_HINT _OTHERS_RESYNCED _UNDONE_LINE _ONTO_FORK _ONTO_FORK_GUESSED _ONTO_DUPS _PAD _PAUSE_AT_START _PT_RAW _RACE_LOST _REAL_EDITOR _USAGE_POINT _TYPED_KEEP _UNWIND_PATH \
+	_ANCESTRY _ANCHORED _ANCHOR_INSERTS _INSERTED _MOVE_FLAGGED _MOVE_JOURNAL _MOVE_MARK _MOVE_RESYNCED _MOVE_SPARSE _MOVING_REF _NAMED_ALONE _NAP_PID _NARROWED _RENORM_FLAGGED _STEP_FILES _STEP_HELD _STEP_TTY _TRAILER_CODE _MERGE_AHEAD_OFF _MERGES _MERGE_FILE_IDS _MISS_FILES _MISS_VERDICTS _MSG_CC _MSG_CLEANUP _MSG_PATH _MSG_PIN _MSG_TYPED _OFF _ONTO_FORK_HINT _OTHERS_RESYNCED _UNDONE_LINE _ONTO_FORK _ONTO_FORK_GUESSED _ONTO_DUPS _PAD _PAUSE_AT_START _PT_RAW _RACE_LOST _REAL_EDITOR _USAGE_POINT _TYPED_KEEP _UNWIND_PATH \
 	_REBUILT_VIA_REPLAY _RED _REFLOG_TAG _REF_STORAGE _REPLAY_FLAGS _REPLAY_PROBED _RERERE_DIR _RERERE_FORGET_RUN _RERERE_OPTOUT \
 	_RERERE_PRE _RERERE_SCOPE_OWNED _RERERE_STATE_FILE _RESOLVED_SHA _REWORDED_TARGET _REWORDED_TIP \
 	_REWRITES_GIT_DELIVERED _REWRITE_PAIRS _RUN_FATES _RUN_LOCK_HELD _SELF _SHALLOW_READ _SNAPSHOT_ERA _SNAPSHOT_RESOLVED_TREES \
@@ -639,6 +639,16 @@ _MOVING_REF=()
 _MOVE_JOURNAL=""
 # And the re-sync mark of the checkout it strands index entries in, likewise
 _MOVE_MARK=""
+# The checkout index whose lock the run holds across that move, and the copy it
+# puts in place once the branch moved, the entries the move strands re-synced there
+_INDEX_HOLD=""
+_INDEX_PENDING=""
+# That checkout, the move's old and new tip, then each path it re-synced so
+# – and of those, each left out as outside a sparse checkout, where git can't ask,
+# and each flagged before it, as `a` assume-unchanged, `s` skip-worktree or both
+typeset -ga _MOVE_RESYNCED _MOVE_SPARSE
+typeset -gA _MOVE_FLAGGED
+_MOVE_RESYNCED=() _MOVE_SPARSE=() _MOVE_FLAGGED=()
 
 # The pause an abort cleared, from where it finishes as a landing does – a stop names it
 _CANCELLED_PAUSE=""
@@ -766,6 +776,9 @@ _GLOBAL_EXIT_TRAP () {
 	done
 	_TEMP_REFS=()
 	[ -n "$_LINES_DIR" ] && rm -rf "$_LINES_DIR"
+	# An index lock taken ahead of a move that never came, or that an exit left held
+	_INDEX_HOLD_END
+	[ -n "$_INDEX_LOCK_OWN" ] && _UNLOCK_INDEX "$_INDEX_LOCK_OWN"
 	[ -n "$_JOURNAL_HELD" ] && _JOURNAL_UNLOCK "$_JOURNAL_HELD"
 	[ -n "$_SYNC_HELD" ] && _SYNC_HOLD_RELEASE
 	[ -n "$_RUN_LOCK_HELD" ] && _RUN_WORKTREE_UNLOCK
@@ -858,6 +871,8 @@ _ON_TERMINATION () {
 		# A further signal is ignored from here, as the exit trap ignores one
 		trap '' HUP INT TERM
 		# The index lock a step of its own held goes first – stopped there, it writes nothing more
+		# – one held across the move too, its copy dropped, re-synced again below
+		_INDEX_HOLD_END
 		[ -n "$_INDEX_LOCK_OWN" ] && _UNLOCK_INDEX "$_INDEX_LOCK_OWN"
 		# Owed still where a locked index kept entries – by this run, the next taking it on once gone
 		local -i KEPT_LOCKED=0
@@ -2946,6 +2961,9 @@ _MOVE_REF () {
 	# Its "brought" mark at or below the tip the branch moves from, so a run
 	# cut off before the sync leaves the next one's sync all it missed to bring
 	[ -n "$_MOVE_MARK" ] && _BROUGHT_HOLD "" "${W[-1]}" "${W[-3]}" "${_MOVE_MARK%/*}/git-edit-brought"
+	# The checkout's index locked across the move, the entries it strands re-synced in that one hold
+	# – the lock taken last, as every other run takes it, and let go of first
+	_INDEX_HOLD_TAKE "${W[-3]}" "${W[-1]}" "${W[-2]}"
 	local SIG=$_DEFERRED_SIGNAL
 	local E
 	local -a EXTRA X
@@ -2961,12 +2979,15 @@ _MOVE_REF () {
 	fi
 	RC=$?
 	[ -n "$ERRF" ] && ERR=$(<"$ERRF") && rm -f "$ERRF"
-	(( RC )) || return 0
 	# Stopped after the ref moved – a signal to the terminal's process group while a hook still
 	# runs on the committed transaction – the move happened, so it lands, journaled and reported
 	# A ref found there with no signal was put there by someone else – a refused CAS, never a move
-	{ [ -n "$_DEFERRED_SIGNAL" ] || (( RC > 128 )); } && \
-		[ "$(git rev-parse -q --verify "${W[-3]}" 2>/dev/null)" = "${W[-2]}" ] && return 0
+	if (( ! RC )) || { { [ -n "$_DEFERRED_SIGNAL" ] || (( RC > 128 )); } && \
+	                   [ "$(git rev-parse -q --verify "${W[-3]}" 2>/dev/null)" = "${W[-2]}" ]; }; then
+		_INDEX_HOLD_END moved
+		return 0
+	fi
+	_INDEX_HOLD_END
 	_LANDING=false
 	[ -n "$JF" ] && _JOURNAL_UNLOCK "$JF"
 	# Not moved, with a signal in meanwhile – one sent to the
@@ -4867,13 +4888,13 @@ _DIR_RENAMES () {
 # index still tracks a file the rewrite renamed away – one the checkout renamed itself,
 # a `git mv` committed or folded, holds its own layout
 _DIR_INDEXED () {
-	# Args: <checkout> – reads the caller's `RENAMED_TO`
+	# Args: <checkout> [<index file>, its own by default] – reads the caller's `RENAMED_TO`
 	local S P
 	local -A KEEP
 	local -a PART
 	local -x GIT_LITERAL_PATHSPECS=1
 	for S in "${(@k)DIR_RENAMED}" "${DIR_PARTLY[@]}"; do
-		for P in ${(0)"$(git -C "$1" ls-files -z -- "$S" 2>/dev/null)"}; do
+		for P in ${(0)"$(if [ -n "$2" ]; then GIT_INDEX_FILE=$2 git -C "$1" ls-files -z -- "$S"; else git -C "$1" ls-files -z -- "$S"; fi 2>/dev/null)"}; do
 			(( ${+RENAMED_TO[$P]} )) || continue
 			if (( ${+DIR_RENAMED[$S]} )); then KEEP[$S]=${DIR_RENAMED[$S]}; else PART+=("$S"); fi
 			break
@@ -5777,7 +5798,7 @@ _INDEX_FLAGS_BACK () {
 # – its content off its entry's, as `_SYNC_TWO_TREE` reads a touched file's stat afresh first –
 # asked of a refreshed copy of the index with the flags off, every <path> where that fails
 _FLAGGED_STALE () {
-	# Args: <checkout> <path>...
+	# Args: <checkout> <path>... – reads the caller's `VIEW`, the index as the move found it, if any
 	local CO=$1 IDX TMP OUT P
 	local -x GIT_LITERAL_PATHSPECS=1
 	local -a SPEC
@@ -5792,7 +5813,7 @@ _FLAGGED_STALE () {
 	_ARGV_FITS "$@" && SPEC=(-- "$@")
 	{
 		# One mark option a call, as `update-index` sets only the first it is given
-		cp -p "$IDX" "$TMP" 2>/dev/null && \
+		cp -p "${VIEW:-$IDX}" "$TMP" 2>/dev/null && \
 		print -rN -- "$@" | GIT_INDEX_FILE=$TMP git -C "$CO" update-index --no-assume-unchanged -z --stdin 2>/dev/null && \
 		print -rN -- "$@" | GIT_INDEX_FILE=$TMP git -C "$CO" update-index --no-skip-worktree -z --stdin 2>/dev/null && \
 		{ GIT_INDEX_FILE=$TMP git -C "$CO" update-index -q --refresh >/dev/null 2>&1; :; } && \
@@ -5934,6 +5955,8 @@ _LOCK_INDEX () {
 	local -i W=0 N=$(( ${GIT_EDIT_SELFTEST_DEPTH:-0} > 0 ? 20 : 50 ))
 	# The caller's `REPLY` kept, which the mark's and a holder's start times go through
 	local REPLY
+	# Held already, across the run's move
+	[ -n "$_INDEX_HOLD" ] && [ "$_INDEX_HOLD" = "$1" ] && return 0
 	_LOCK_MARK_SET
 	# The run's own, so a stop meanwhile lets go of it rather than wait on it
 	# – named before the create, as the release takes only a lock naming this run
@@ -5951,6 +5974,8 @@ _LOCK_INDEX () {
 # – a stop may have let go of it already, and a peer may hold it since
 _UNLOCK_INDEX () {
 	# Args: <index file>
+	# One held across the run's move stays till the move is through
+	[ -n "$_INDEX_HOLD" ] && [ "$_INDEX_HOLD" = "$1" ] && return 0
 	[ -n "$_LOCK_MARK" ] && [ "$_INDEX_LOCK_OWN" = "$1" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && rm -f "$1.lock"
 	_INDEX_LOCK_OWN=""
 }
@@ -5969,7 +5994,8 @@ _INDEX_LOCK_BREAK () {
 # Resets each path's index entry to the checkout's `HEAD` where it still holds the entry this run
 # expects – checked and written under git's own index lock, so a peer staging one meanwhile keeps it
 _RESET_IF_STAGED_AS () {
-	# Args: <checkout> (<path> <expected "mode blob", empty for none>)...
+	# Args: <checkout> (<path> <expected "mode blob", empty for none>)... – reads the caller's
+	# `RESET_FROM`, the tip it resets to in place of `HEAD` where set – a move's new one, ahead of it
 	# Fills `RESET_DONE`, `RESET_KEPT` – a path, or the staged file in its way – `RESET_LOCKED`, and
 	# `RESET_SPARSE` with the entries flagged as maybe outside a sparse checkout, which git can't ask
 	local CO=$1 IDX TMP P HAVE
@@ -6016,7 +6042,7 @@ _RESET_IF_STAGED_AS () {
 		for P in "${(@k)IN_WAY}"; do
 			if [[ "${IN_WAY[$P]}" == "$P"/* ]]; then
 				RESET_KEPT+=("$P")
-			elif [ -n "$(git -C "$CO" ls-tree --full-tree HEAD -- "$P" 2>/dev/null)" ]; then
+			elif [ -n "$(git -C "$CO" ls-tree --full-tree "${RESET_FROM:-HEAD}" -- "$P" 2>/dev/null)" ]; then
 				RESET_KEPT+=("${IN_WAY[$P]}")
 			else
 				continue
@@ -6029,6 +6055,11 @@ _RESET_IF_STAGED_AS () {
 			# A fresh entry drops an assume-unchanged or skip-worktree flag, which goes back on after
 			local -a FLAG_AU FLAG_SW GONE_ITA ABSENT
 			_INDEX_FLAGS "$CO" "$TMP" "${CAND[@]}"
+			# Each as the index flagged it, where a move's hold re-syncs it, for what reads it as before
+			if [ -n "$_INDEX_HOLD" ] && [ "$_INDEX_HOLD" = "$IDX" ]; then
+				for P in "${FLAG_AU[@]}"; do _MOVE_FLAGGED[$P]=a; done
+				for P in "${FLAG_SW[@]}"; do _MOVE_FLAGGED[$P]+=s; done
+			fi
 			# A git before 2.35 adds an entry outside a sparse checkout unflagged, reading as deleted
 			# there – flagged as a later one flags it, each one absent where this git can't ask
 			if [[ "$_GIT_VERSION" =~ '^git version 2\.([0-9]+)\.' ]] && (( match[1] < 35 )); then
@@ -6043,18 +6074,29 @@ _RESET_IF_STAGED_AS () {
 			for P in "${CAND[@]}"; do (( ${+ITA[$P]} )) && GONE_ITA+=("$P"); done
 			# The paths through stdin, as a large rewrite strands more than one command line holds
 			if { (( ! ${#GONE_ITA} )) || print -rN -- "${GONE_ITA[@]}" | GIT_INDEX_FILE=$TMP git -C "$CO" update-index --force-remove -z --stdin 2>/dev/null; } && \
-			   print -rN -- "${CAND[@]}" | GIT_INDEX_FILE=$TMP git -C "$CO" reset -q --pathspec-from-file=- --pathspec-file-nul >/dev/null 2>&1 && \
+			   print -rN -- "${CAND[@]}" | GIT_INDEX_FILE=$TMP git -C "$CO" reset -q ${RESET_FROM:+"$RESET_FROM"} --pathspec-from-file=- --pathspec-file-nul >/dev/null 2>&1 && \
 			   { _INDEX_FLAGS_BACK "$CO" "$TMP"; true; } && \
-			   mv -f "$TMP" "$IDX"; then
+			   _INDEX_PUT "$TMP" "$IDX"; then
 				RESET_DONE=("${CAND[@]}")
 			else
 				RESET_LOCKED+=("${CAND[@]}") RESET_SPARSE=()
 			fi
 		fi
 	} always {
-		rm -f "$TMP"
+		[ "$_INDEX_PENDING" = "$TMP" ] || rm -f "$TMP"
 		_UNLOCK_INDEX "$IDX"
 	}
+}
+
+# Puts index copy <tmp> in place as <index> – kept back while the run holds that index's lock
+# across its move, which puts it in place once the branch moved, else drops it
+_INDEX_PUT () {
+	# Args: <tmp> <index>
+	if [ -n "$_INDEX_HOLD" ] && [ "$_INDEX_HOLD" = "$2" ]; then
+		_INDEX_PENDING=$1
+	else
+		mv -f "$1" "$2"
+	fi
 }
 
 # Re-syncs a fold's paths to the new tip where their entries still hold what the fold read,
@@ -6075,6 +6117,8 @@ _RESYNC_FOLDED () {
 	for P in "$@"; do PAIRS+=("$P" "${TREE_ENT[$P]}"); done
 	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
 	KEPT=("${RESET_KEPT[@]}") LOCKED=("${RESET_LOCKED[@]}") PAIRS=()
+	# One the move re-synced already as stranded, under the index lock it held across it
+	_MOVE_RESYNCED_IN "$CO" "$OLD" && KEPT=("${(@)KEPT:|reply}")
 	# One put back to the pre-fold tip's meanwhile – a peer's `git reset` or `git stash` –
 	# is stranded as any rewrite's is, left so a staged revert of the fold
 	for P in "${(@)KEPT:*argv}"; do
@@ -6205,6 +6249,113 @@ _RESYNC_STRANDED_ENTRIES () {
 	# named as such rather than as differing, since they do not
 	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
 	RESYNCED=("${RESET_DONE[@]}"); LOCKED=("${RESET_LOCKED[@]}"); LEFT_ALONE+=("${RESET_KEPT[@]}")
+	# With those the move itself re-synced as it landed
+	if _MOVE_RESYNCED_IN "$CO" "$OLD" "$NEW"; then
+		RESYNCED=("${(@u)reply}" "${(@)RESYNCED:|reply}")
+		RESET_SPARSE=("${(@u)_MOVE_SPARSE}" "${(@)RESET_SPARSE:|_MOVE_SPARSE}")
+	fi
+	return 0
+}
+
+# Puts into `reply` the paths whose index entries the move of <checkout>'s branch from <old> to
+# <new>, its new tip any where none is given, re-synced under the index lock it held across it
+# – failing where this run made no such move
+_MOVE_RESYNCED_IN () {
+	# Args: <checkout> <old> [<new>]
+	reply=()
+	(( ${#_MOVE_RESYNCED} > 3 )) && [ "${_MOVE_RESYNCED[1]}" -ef "$1" ] && [ "${_MOVE_RESYNCED[2]}" = "$2" ] && \
+		{ [ -z "$3" ] || [ "${_MOVE_RESYNCED[3]}" = "$3" ]; } || return 1
+	reply=("${(@)_MOVE_RESYNCED[4,-1]}")
+}
+
+# Takes the index lock of <ref>'s checkout ahead of its move from <old> to <new>, held to just past
+# it, and re-syncs on a copy the entries the move strands there, put in place once the branch moved
+# – a peer's plain commit meanwhile fails on the lock, where it would take them in as a revert
+# • Taken only where the trees differ, so a reword or a squash never holds the lock
+# • A lock held past the wait is waited out no further – the move lands, its later re-sync naming
+#   each entry still locked – as no peer commits while another holds it
+_INDEX_HOLD_TAKE () {
+	# Args: <ref> <old> <new>
+	local CO IDX RESET_FROM=$3
+	local -a RESYNCED LEFT_ALONE LOCKED
+	_MOVE_RESYNCED=() _MOVE_SPARSE=() _MOVE_FLAGGED=()
+	CO=$(_BRANCH_CHECKOUT "$1") && [ -d "$CO" ] || return 0
+	_SAME_TREE "$2" "$3" && return 0
+	_FACT IDX -C "$CO" rev-parse --path-format=absolute --git-path index 2>/dev/null && [ -n "$IDX" ] || return 0
+	_LOCK_INDEX "$IDX" || return 0
+	_INDEX_HOLD=$IDX
+	_RESYNC_STRANDED_ENTRIES "$CO" "$2" "$3"
+	if (( ${#RESYNCED} )) && [ -n "$_INDEX_PENDING" ]; then
+		_MOVE_RESYNCED=("$CO" "$2" "$3" "${RESYNCED[@]}")
+		_MOVE_SPARSE=("${RESET_SPARSE[@]}")
+	fi
+	return 0
+}
+
+# Puts into `reply` each path the move of <checkout>'s branch from <old> to <new> re-synced as it
+# landed whose entry still holds what <new> has, and into `REPLY` a copy of the index holding each
+# as <old> has it, flags and all, as the move found it – empty where none could be made
+# Fails where the move re-synced no such path
+_MOVE_VIEW () {
+	# Args: <checkout> <old> <new>
+	local CO=$1 IDXF P E
+	local -a AM AU SW
+	local -A IDX_ENT TREE_ENT AT_NEW
+	local -x GIT_LITERAL_PATHSPECS=1
+	REPLY=""
+	_MOVE_RESYNCED_IN "$CO" "$2" "$3" || return 1
+	AM=("${reply[@]}") reply=()
+	_INDEX_ENTRIES "$CO" "" "${AM[@]}"
+	# A directory's tree is no entry, as a path turned into one lists it
+	_TREE_ENTRIES "$3" "${AM[@]}"
+	AT_NEW=("${(@kv)TREE_ENT}")
+	_TREE_ENTRIES "$2" "${AM[@]}"
+	for P in "${AM[@]}"; do
+		[[ "${AT_NEW[$P]}" == 040000* ]] && AT_NEW[$P]=""
+		[[ "${TREE_ENT[$P]}" == 040000* ]] && TREE_ENT[$P]=""
+		[ "${IDX_ENT[$P]}" = "${AT_NEW[$P]}" ] && [ "${TREE_ENT[$P]}" != "${AT_NEW[$P]}" ] && reply+=("$P")
+	done
+	(( ${#reply} )) || return 1
+	_FACT IDXF -C "$CO" rev-parse --path-format=absolute --git-path index 2>/dev/null || return 0
+	REPLY="$IDXF.git-edit-view.$$"
+	_TEMP_FILES+=("$REPLY")
+	for P in "${reply[@]}"; do
+		[[ "${_MOVE_FLAGGED[$P]}" == *a* ]] && [ -n "${TREE_ENT[$P]}" ] && AU+=("$P")
+		[[ "${_MOVE_FLAGGED[$P]}" == *s* ]] && [ -n "${TREE_ENT[$P]}" ] && SW+=("$P")
+	done
+	if ! { cp -p "$IDXF" "$REPLY" 2>/dev/null && \
+	       { for P in "${reply[@]}"; do
+	           E=${TREE_ENT[$P]}
+	           if [ -n "$E" ]; then printf '%s %s\t%s\0' "${E% *}" "${E#* }" "$P"; else printf '0 %s\t%s\0' "${(l:${#2}::0:)}" "$P"; fi
+	         done
+	         :; } | GIT_INDEX_FILE=$REPLY git -C "$CO" update-index -z --index-info 2>/dev/null && \
+	       { (( ! ${#AU} )) || print -rN -- "${AU[@]}" | GIT_INDEX_FILE=$REPLY git -C "$CO" update-index --assume-unchanged -z --stdin; } && \
+	       { (( ! ${#SW} )) || print -rN -- "${SW[@]}" | GIT_INDEX_FILE=$REPLY git -C "$CO" update-index --skip-worktree -z --stdin; }; } >/dev/null 2>&1; then
+		rm -f "$REPLY"
+		REPLY=""
+	fi
+	return 0
+}
+
+# Ends the hold `_INDEX_HOLD_TAKE` took – its re-synced copy put in place
+# where the branch moved, else dropped – and lets go of the lock
+_INDEX_HOLD_END () {
+	# Args: [moved]
+	local IDX=$_INDEX_HOLD PEND=$_INDEX_PENDING
+	[ -n "$IDX" ] || return 0
+	_INDEX_PENDING=""
+	if [ -n "$PEND" ] && [ "$1" = moved ]; then
+		if (( ${+builtins[zf_mv]} )); then
+			zf_mv -f "$PEND" "$IDX" 2>/dev/null
+		else
+			mv -f "$PEND" "$IDX" 2>/dev/null
+		fi || _MOVE_RESYNCED=()
+	else
+		[ -n "$PEND" ] && rm -f "$PEND"
+		_MOVE_RESYNCED=()
+	fi
+	_INDEX_HOLD=""
+	_UNLOCK_INDEX "$IDX"
 }
 
 # Hashes a worktree path as git would stage it – a symlink by the name
@@ -6422,6 +6573,15 @@ _SYNC_CHECKOUT () {
 	local BROUGHT_AT="" BROUGHT_END="" CO_REF
 	local -a WIDENED ON_MARK
 	local -A WIDE
+	# The entries this run's move re-synced as it landed, under the index lock it held across it, each
+	# read as still on <old> while it holds what landed – as the sync reads one it is to bring along
+	# – its reads before any write taken off a copy holding them so
+	local -A AT_MOVE
+	local -a AM
+	local VIEW=""
+	if [ "$HOW" = sync ] && _MOVE_VIEW "$CO" "$OLD" "$NEW"; then
+		VIEW=$REPLY AM=("${reply[@]}")
+	fi
 	if _FACT CO_REF -C "$CO" symbolic-ref -q HEAD 2>/dev/null; then
 		if [ "$HOW" = carry ]; then _BROUGHT_READ "$CO" "$CO_REF"; else _BROUGHT_UPTO "$CO" "$CO_REF" "$OLD"; fi
 		BROUGHT_AT=$REPLY
@@ -6437,7 +6597,7 @@ _SYNC_CHECKOUT () {
 		if (( ${#ON_MARK} )); then
 			local -A TREE_ENT
 			_TREE_ENTRIES "$BROUGHT_AT" "${ON_MARK[@]}"
-			_INDEX_ENTRIES "$CO" "" "${ON_MARK[@]}"
+			_INDEX_ENTRIES "$CO" "$VIEW" "${ON_MARK[@]}"
 			ON_MARK=()
 			for P in "${(@k)IDX_ENT}"; do
 				[[ "${TREE_ENT[$P]% *}" == 100(644|755) ]] && [ "${IDX_ENT[$P]}" = "${TREE_ENT[$P]}" ] && \
@@ -6525,9 +6685,11 @@ _SYNC_CHECKOUT () {
 		_TREE_ENTRIES "$TIP" "${CHANGED[@]}"
 		TIP_ENT=("${(@kv)TREE_ENT}")
 	fi
+	for P in "${AM[@]}"; do (( ${ON_MARK[(Ie)$P]} )) || AT_MOVE[$P]=1; done
 	# Where the checkout differs from <old>: its files from its index, its index from <old>
-	for P in ${(0)"$(git -C "$CO" diff --ignore-submodules=dirty -z --name-only --no-renames 2>/dev/null)"}; do UNSTAGED[$P]=1; done
-	for P in ${(0)"$(git -C "$CO" diff --cached --ignore-submodules=dirty -z --name-only --no-renames "$OLD" 2>/dev/null)"}; do STAGED[$P]=1; done
+	for P in ${(0)"$( { [ -z "$VIEW" ] || export GIT_INDEX_FILE=$VIEW; } && git -C "$CO" diff --ignore-submodules=dirty -z --name-only --no-renames 2>/dev/null)"}; do UNSTAGED[$P]=1; done
+	for P in ${(0)"$( { [ -z "$VIEW" ] || export GIT_INDEX_FILE=$VIEW; } && git -C "$CO" diff --cached --ignore-submodules=dirty -z --name-only --no-renames "$OLD" 2>/dev/null)"}; do STAGED[$P]=1; done
+	for P in "${(@k)AT_MOVE}"; do unset "STAGED[$P]"; done
 	# A path a missed landing changed is staged as it differs from the mark
 	for P in "${ON_MARK[@]}"; do unset "STAGED[$P]"; done
 	if (( ${#WIDENED} )); then
@@ -6553,7 +6715,7 @@ _SYNC_CHECKOUT () {
 			_DIR_RENAMES "$OLD" "$NEW" "$TIP"
 		else
 			_DIR_RENAMES "$OLD" "$NEW"
-			_DIR_INDEXED "$CO"
+			_DIR_INDEXED "$CO" "$VIEW"
 		fi
 		(( ${#DIR_RENAMED} + ${#DIR_PARTLY} )) && _DIR_UNTRACKED "$CO" "$OLD" "$NEW"
 		[ "$HOW" = carry ] && _DIR_RESPELL "$CO"
@@ -6609,7 +6771,7 @@ _SYNC_CHECKOUT () {
 	_WAIT_INDEX_UNLOCKED "$CO"
 	# Flags a fresh entry would drop, set again once the sync is done
 	local -a FLAG_AU FLAG_SW
-	_INDEX_FLAGS "$CO" "" "${CHANGED[@]}"
+	_INDEX_FLAGS "$CO" "$VIEW" "${CHANGED[@]}"
 	# What the checkout holds at each path that differs from <old>, read once
 	# – its index entry, an intent-to-add one, its file's hash – but a rename's source,
 	# read at its new path's turn, as the moves before it can change what stands at its name
@@ -6617,6 +6779,7 @@ _SYNC_CHECKOUT () {
 	DIRTY=("${(@k)IS_DIRTY}")
 	if (( ${#DIRTY} )) || [ "$HOW" = carry ]; then
 		_INDEX_ENTRIES "$CO" "" "${CHANGED[@]}"
+		_AT_MOVE_AS_READ
 		_INDEX_ITA "$CO" "${CHANGED[@]}"
 		RENAME_SRCS=("${(@k)RENAMED_TO}")
 		_WORKTREE_HASHES "$CO" "${(@)DIRTY:|RENAME_SRCS}"
@@ -6749,7 +6912,7 @@ _SYNC_CHECKOUT () {
 		# Many paths are read from the whole index instead, as `_INDEX_FLAGS` does
 		# – a failed read would leave a flagged file's hidden edits to the bulk checkout
 		if _ARGV_FITS "${CLEAN[@]}"; then SPEC=(-- "${CLEAN[@]}"); else for LINE in "${CLEAN[@]}"; do WANT[$LINE]=1; done; fi
-		for LINE in ${(0)"$(git -C "$CO" ls-files -v -z "${SPEC[@]}" 2>/dev/null)"}; do
+		for LINE in ${(0)"$( { [ -z "$VIEW" ] || export GIT_INDEX_FILE=$VIEW; } && git -C "$CO" ls-files -v -z "${SPEC[@]}" 2>/dev/null)"}; do
 			(( ${#WANT} == 0 || ${+WANT[${LINE[3,-1]}]} )) || continue
 			# A sparse checkout's skip-worktree entries outside its cone have no file to hide edits in
 			[[ "${LINE[1]}" == [a-z] || ( "${LINE[1]}" == S && ( -e "$CO/${LINE[3,-1]}" || -L "$CO/${LINE[3,-1]}" ) ) ]] && \
@@ -6862,11 +7025,15 @@ _SYNC_CHECKOUT () {
 		fi
 	done
 	for P in "${CLEAN[@]}"; do WRITTEN[$P]=1; done
+	# One the move re-synced as it landed holds what landed already – its file alone not brought
+	for P in "${LOCKED[@]}"; do (( ${+AT_MOVE[$P]} )) && STALE+=("$P"); done
+	LOCKED=("${(@)LOCKED:|STALE}")
 	# Each index entry read once more, after the merge above wrote its own
 	# – one superseded by what landed read as still on <old>, as the index re-sync takes it
 	_INDEX_ENTRIES "$CO" "" "${CHANGED[@]}"
 	# As read, which each write below is guarded on
 	READ_ENT=("${(@kv)IDX_ENT}")
+	_AT_MOVE_AS_READ
 	(( ${#DIRTY} )) || [ "$HOW" = carry ] || _INDEX_ITA "$CO" "${CHANGED[@]}"
 	for P in "${CHANGED[@]}"; do
 		I=${IDX_ENT[$P]}
@@ -6974,6 +7141,7 @@ _SYNC_CHECKOUT () {
 		_FLAGGED_STALE "$CO" "${FLAG_ASK[@]}"
 		for P in "${reply[@]}"; do UNSTAGED[$P]=1; done
 	fi
+	[ -n "$VIEW" ] && rm -f "$VIEW"
 	for P in "${ORDER[@]}"; do
 		if (( ! ${+IS_DIRTY[$P]} )); then
 			# A carry names what the two-tree merge wrote as it reaches it – a rename by both its paths
@@ -7768,6 +7936,11 @@ _SYNC_CHECKOUT () {
 				[[ "$L" == (CLEAN|CARRIED|HOOKED) ]] && REPLY+=" – its file written all the same"
 				LEFT+=("$NP – $REPLY") ;;
 			(*)
+				# One the move re-synced as it landed holds the entry it was to take already
+				if (( ${+AT_MOVE[$P]} )) && [ "${Q_NEW[K]}" = "${DIFF_N[$P]}" ]; then
+					[ -z "$L" ] || set -A "$L" "${(@P)L}" "$ITEM"
+					continue
+				fi
 				[[ "$L" == (LEFT|CLEAN|CARRIED|HOOKED) ]] && set -A "$L" "${(@P)L}" "$ITEM"
 				if [ "$L" = STALE ]; then LOCKED+=("$P"); else IDX_LOCKED+=("$P"); fi ;;
 		esac
@@ -8381,6 +8554,19 @@ _BROUGHT_CARRIED () {
 	_BROUGHT_PUT "$1" "$3"
 }
 
+# Reads each entry the caller's `AT_MOVE` names as <old> had it, in its `IDX_ENT`, where it
+# holds what <new> has – re-synced by the move as it landed – but one the sync wrote, in `WRITTEN`
+_AT_MOVE_AS_READ () {
+	# Reads the caller's `DIFF_O` and `DIFF_N`
+	local P
+	for P in "${(@k)AT_MOVE}"; do
+		(( ${+WRITTEN[$P]} )) && continue
+		[ "${IDX_ENT[$P]}" = "${DIFF_N[$P]}" ] || continue
+		if [ -n "${DIFF_O[$P]}" ]; then IDX_ENT[$P]=${DIFF_O[$P]}; else unset "IDX_ENT[$P]"; fi
+	done
+	return 0
+}
+
 # Brings <paths> in <checkout> from <old> to <new> in one two-tree merge – from <old> to <old> with
 # just them taken from <new>, so git checks each file before writing anything and keeps the rest of
 # the index as is – run on a copy of the index under its lock, each path checked there first to
@@ -8392,9 +8578,10 @@ _BROUGHT_CARRIED () {
 _SYNC_TWO_TREE () {
 	# Args: <checkout> <old tip> <new tip> <path>... – reads the caller's `DIFF_O` and `DIFF_N`,
 	# its `TT_EXP` and `TT_FROM` with a path's entry as read and its file's base where either isn't
-	# <old>'s, its `WIDE` with each path whose `DIFF_O` is the mark's, its `FLAG_AU` and `FLAG_SW`
-	# as `_INDEX_FLAGS` fills them, and fills its `TT_MOVED` with each path staged since,
-	# `TT_IN_WAY` with each one staging blocks (path -> the staged one), the merge taking the rest
+	# <old>'s, its `WIDE` with each path whose `DIFF_O` is the mark's, its `AT_MOVE` with each the
+	# move re-synced, its `FLAG_AU` and `FLAG_SW` as `_INDEX_FLAGS` fills them, and fills its
+	# `TT_MOVED` with each path staged since, `TT_IN_WAY` with each one staging blocks (path -> the
+	# staged one), the merge taking the rest
 	local CO=$1 OLD=$2 NEW=$3 IDX TMP PRIV MID FROM OUT P E
 	local -x GIT_LITERAL_PATHSPECS=1
 	local -a TAKE ADDS BACK AU SW
@@ -8418,12 +8605,15 @@ _SYNC_TWO_TREE () {
 		fi
 		_INDEX_ENTRIES "$CO" "$TMP" "$@"
 		for P in "$@"; do
-			if [ "${IDX_ENT[$P]}" != "${TT_EXP[$P]-${DIFF_O[$P]}}" ]; then
+			# One the move re-synced as it landed read as the sync reads it, still on <old>
+			E=${IDX_ENT[$P]}
+			(( ${+AT_MOVE[$P]} )) && [ "$E" = "${DIFF_N[$P]}" ] && E=${DIFF_O[$P]}
+			if [ "$E" != "${TT_EXP[$P]-${DIFF_O[$P]}}" ]; then
 				TT_MOVED+=("$P")
 				continue
 			fi
 			TAKE+=("$P")
-			[ -n "${IDX_ENT[$P]}" ] || [ -z "${DIFF_N[$P]}" ] || ADDS+=("$P")
+			[ -n "$E" ] || [ -z "${DIFF_N[$P]}" ] || ADDS+=("$P")
 			# One the merge takes out goes alongside, never in the way – a file turned into a directory
 			[ -n "${DIFF_N[$P]}" ] || GOES[$P]=1
 		done
@@ -8443,7 +8633,11 @@ _SYNC_TWO_TREE () {
 		AU=("${(@)FLAG_AU:*TAKE}")
 		for P in "${(@)FLAG_SW:*TAKE}"; do [ -e "$CO/$P" ] || [ -L "$CO/$P" ] && SW+=("$P"); done
 		if (( ${#BACK} )); then
-			{ for P in "${BACK[@]}"; do E=${TT_FROM[$P]}; printf '%s %s\t%s\0' "${E% *}" "${E#* }" "$P"; done; :; } | \
+			{ for P in "${BACK[@]}"; do
+			    E=${TT_FROM[$P]-${DIFF_O[$P]}}
+			    if [ -n "$E" ]; then printf '%s %s\t%s\0' "${E% *}" "${E#* }" "$P"; else printf '0 %s\t%s\0' "${(l:${#OLD}::0:)}" "$P"; fi
+			  done
+			  :; } | \
 				GIT_INDEX_FILE=$TMP git -C "$CO" update-index -z --index-info 2>/dev/null || { REPLY="the index could not be written"; return 1; }
 		fi
 		if (( ${#BACK} + ${#AU} + ${#SW} )); then
@@ -8516,10 +8710,10 @@ _SYNC_QUEUE () {
 # and written under git's own index lock in one step, as `_RESET_IF_STAGED_AS` does,
 # so a peer staging one meanwhile keeps it, as does staging an entry would replace
 _SYNC_WRITE_ENTRIES () {
-	# Args: <checkout> <null object id> – reads the caller's `Q_PATH`, `Q_NEW`
-	# and `READ_ENT`, and fills its `Q_OUT` with `done`, `kept`, `in-way` or `locked`
+	# Args: <checkout> <null object id> – reads the caller's `Q_PATH`, `Q_NEW`, `READ_ENT`,
+	# `AT_MOVE` and `WRITTEN`, and fills its `Q_OUT` with `done`, `kept`, `in-way` or `locked`
 	# for each, and `Q_BY` with the staged path in an `in-way` one's way
-	local CO=$1 NULL=$2 IDX TMP
+	local CO=$1 NULL=$2 IDX TMP E R
 	local -i K
 	local -a WRITE ADDS
 	Q_OUT=() Q_BY=()
@@ -8540,7 +8734,13 @@ _SYNC_WRITE_ENTRIES () {
 		local -A IDX_ENT GOES IN_WAY
 		_INDEX_ENTRIES "$CO" "$TMP" "${Q_PATH[@]}"
 		for (( K = 1; K <= ${#Q_PATH}; K++ )); do
-			if [ "${IDX_ENT[${Q_PATH[K]}]}" != "${READ_ENT[${Q_PATH[K]}]}" ]; then
+			E=${IDX_ENT[${Q_PATH[K]}]} R=${READ_ENT[${Q_PATH[K]}]}
+			# One the move re-synced as it landed read either way as still on <old>, as the sync read it
+			if (( ${+AT_MOVE[${Q_PATH[K]}]} && ! ${+WRITTEN[${Q_PATH[K]}]} )); then
+				[ "$E" = "${DIFF_N[${Q_PATH[K]}]}" ] && E=${DIFF_O[${Q_PATH[K]}]}
+				[ "$R" = "${DIFF_N[${Q_PATH[K]}]}" ] && R=${DIFF_O[${Q_PATH[K]}]}
+			fi
+			if [ "$E" != "$R" ]; then
 				Q_OUT[K]=kept
 				continue
 			fi
@@ -8824,7 +9024,10 @@ _RECONCILE_CHECKOUT () {
 	local -a DIR_PARTLY DIR_FROM DIR_TO DIR_TAKEN DIR_STAYS DIR_ALONG
 	if (( ${#RENAMED_TO} )); then
 		_DIR_RENAMES "$OLD" "$NEW"
-		_DIR_INDEXED "$CO"
+		# As the move found it, where it re-synced entries as it landed
+		_MOVE_VIEW "$CO" "$OLD" "$NEW"
+		_DIR_INDEXED "$CO" "$REPLY"
+		[ -n "$REPLY" ] && rm -f "$REPLY"
 	fi
 	_RESYNC_STRANDED_ENTRIES "$CO" "$OLD" "$NEW"
 	if [ ${#RESYNCED[@]} -gt 0 ]; then

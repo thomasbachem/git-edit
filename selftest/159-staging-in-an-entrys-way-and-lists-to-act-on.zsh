@@ -61,11 +61,12 @@ SW_BLOB=$(print -r -- PEERSTAGED | git hash-object -w --stdin)
 SW_U=$(print -r -- peer | git hash-object -w --stdin)
 SW_BIN="$TMP/sw6-bin" && mkdir -p "$SW_BIN"
 # Stages `P/u.txt` and `f.txt` as a peer once the sync merges its first file
+# – replacing the entry `P` the move took to as it landed, as `git add` does
 cat > "$SW_BIN/git" <<EOF
 #!/bin/sh
 if [ "\$1" = merge-file ] && [ ! -e "$PWD/.git/sw6-mark" ]; then
   : > "$PWD/.git/sw6-mark"
-  ( unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; cd "$PWD" && "$SW_REAL" update-index --add --cacheinfo 100644,$SW_U,P/u.txt --cacheinfo 100644,$SW_BLOB,f.txt ) >/dev/null 2>&1
+  ( unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; cd "$PWD" && "$SW_REAL" update-index --add --replace --cacheinfo 100644,$SW_U,P/u.txt --cacheinfo 100644,$SW_BLOB,f.txt ) >/dev/null 2>&1
 fi
 exec "$SW_REAL" "\$@"
 EOF

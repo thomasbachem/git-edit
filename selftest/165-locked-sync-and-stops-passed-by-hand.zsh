@@ -18,10 +18,11 @@ git rm -rq d P && git commit -qm "HP1 rm d, P"
 _ST_PZ_C t.txt t "HP1 tip"
 HP_BIN="$TMP/hp1-bin" && mkdir -p "$HP_BIN"
 # Stages them as a peer on the sync's first read of the index flags, past its read of the checkout
+# – and past the move's own read of a copy, under the index lock
 cat > "$HP_BIN/git" <<EOF
 #!/bin/sh
 case " \$* " in *" ls-files -v "*)
-  if [ ! -e "$PWD/.git/hp1-mark" ]; then
+  if [ ! -e "$PWD/.git/hp1-mark" ] && [ "\${GIT_INDEX_FILE#*index.git-edit.}" = "\$GIT_INDEX_FILE" ]; then
     : > "$PWD/.git/hp1-mark"
     ( unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; cd "$PWD" && echo 'PEER d' > d && mkdir -p P && echo 'peer u' > P/u.txt && "$HP_REAL" add d P/u.txt ) >/dev/null 2>&1
   fi ;;

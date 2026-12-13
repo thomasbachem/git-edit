@@ -274,13 +274,14 @@ _ST_OUT_HAS "a run stopped twice inside its entry writes re-syncs there too" 'st
 _ST_OUT_LACKS "its own lock not waited on as another's" 'index locked'
 _ST_EQ "a peer's lock taken since stays, the file's edits kept" "$([ -e .git/index.lock ] && print held):$(sed -n '4,6p' f | tr '\n' ' ')" "held:E4 E5 E6 "
 rm -f .git/index.lock
-# And inside an undo's re-sync of the entries a commit landed, its file kept
+# And inside an undo's reconcile once it moved, the entries
+# a commit landed re-synced across its move, its file kept
 _BR216_REPO br23
 _ST_RUN --commit --text "BR23 C" --edits='{"f": [["l10\n", "C10\n"]]}'
 mkdir -p "$TMP/br23-git"
 {
 	print -r -- '#!/bin/sh'
-	print -r -- "case \"\$GIT_INDEX_FILE\" in *index.git-edit.*) case \" \$* \" in *' reset -q '*) if [ -e ${(q)TMP}/br23-arm ]; then rm -f ${(q)TMP}/br23-arm; : > ${(q)TMP}/br23-in; ${(q)TMP}/st-hold ${(q)TMP}/br23-go; fi ;; esac ;; esac"
+	print -r -- "if [ -e ${(q)TMP}/br23-arm ] && grep -q ' undo ' ${(q)PWD}/.git/git-edit-journal 2>/dev/null; then rm -f ${(q)TMP}/br23-arm; : > ${(q)TMP}/br23-in; ${(q)TMP}/st-hold ${(q)TMP}/br23-go; fi"
 	print -r -- "exec ${(q)commands[git]} \"\$@\""
 } > "$TMP/br23-git/git"
 chmod +x "$TMP/br23-git/git"
@@ -292,7 +293,7 @@ kill -TERM $BR_P; sleep 0.3; kill -TERM $BR_P
 : > "$TMP/br23-go"
 wait $BR_P
 OUT=$(<"$TMP/br23.out")
-_ST_OUT_HAS "an undo stopped twice inside its re-sync re-syncs" 'stopped by SIGTERM after .* – index entries re-synced to it: f'
+_ST_OUT_HAS "an undo stopped twice once it moved names the entries it re-synced" 'stopped by SIGTERM after .* – index entries re-synced to it: f'
 _ST_OUT_LACKS "its own lock not named locked" 'index locked'
 _ST_EQ "the commit's file kept, its entry as the undo left it" "$(sed -n 10p f):$(git diff --cached --name-only)" "C10:"
 

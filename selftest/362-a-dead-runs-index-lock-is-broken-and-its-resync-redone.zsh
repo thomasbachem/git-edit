@@ -7,7 +7,8 @@ _ST_SCENARIO "\e[1;96m[362] a dead run's index lock is broken and its re-sync re
 local KL_P KL_BASE KL_MARK KL_DEAD KL_LIVE
 local -i KL_I
 
-# A whole-file commit SIGKILLed at its first git call while the index lock is held
+# A whole-file commit SIGKILLed at its first git call while the index lock is held for its sync – a
+# peer's lock held past the wait as it moved, let go of once it journaled, so its re-sync is owed
 _ST_PZ_NEW kl
 print -r -- a > f1 && print -r -- b > f2 && git add -A && git commit -qm "KL base"
 KL_BASE=$(git rev-parse HEAD)
@@ -15,13 +16,16 @@ print -r -- landed >> f2
 mkdir -p "$TMP/kl-bin"
 {
 	print -r -- '#!/bin/sh'
-	print -r -- "if [ -e ${(q)TMP}/kl-arm ] && [ -e ${(q)PWD}/.git/index.lock ]; then"
+	print -r -- "if [ -e ${(q)TMP}/kl-peer ] && [ -s ${(q)PWD}/.git/git-edit-journal ]; then"
+	print -r -- "	rm -f ${(q)TMP}/kl-peer ${(q)PWD}/.git/index.lock; : > ${(q)TMP}/kl-arm"
+	print -r -- "elif [ -e ${(q)TMP}/kl-arm ] && [ -e ${(q)PWD}/.git/index.lock ]; then"
 	print -r -- "	rm -f ${(q)TMP}/kl-arm; : > ${(q)TMP}/kl-in; ${(q)TMP}/st-hold ${(q)TMP}/kl-go; exit 1"
 	print -r -- 'fi'
 	print -r -- "exec ${(q)commands[git]} \"\$@\""
 } > "$TMP/kl-bin/git"
 chmod +x "$TMP/kl-bin/git"
-: > "$TMP/kl-arm"
+: > "$TMP/kl-peer"
+: > .git/index.lock
 PATH="$TMP/kl-bin:$PATH" GIT_EDIT_ACTOR=A GIT_EDIT_NO_AUTO_OPEN=1 "$SELF" --commit --text "KL f2" -- f2 </dev/null >/dev/null 2>&1 &
 KL_P=$!
 KL_I=0; until [ -e "$TMP/kl-in" ] || ! kill -0 $KL_P 2>/dev/null || (( ++KL_I > 1200 )); do sleep 0.1; done
