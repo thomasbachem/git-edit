@@ -2310,6 +2310,71 @@ _PUSHED_LEAVING () {
 	return 0
 }
 
+# Prints "<commit> <ref> <how>" for a commit leaving the branch as <old-tip> becomes <new-tip> that
+# a remote-tracking ref gained since <time>, nothing where each held its own already before then:
+# • `since` – that ref's reflog shows it gained it past <time>'s second
+# • `unknown` – its reflog can't tell: a gain in that second, no value from before, another clock
+# • `pushed` – a shallow clone's boundary hides what a ref held, so held at all counts
+_PUSHED_SINCE () {
+	# Args: <old-tip> <new-tip> <epoch seconds>
+	local P R B OUT
+	local -a OLDEST REFS AT
+	P=$(_PUSHED_LEAVING "$1" "$2")
+	[ -n "$P" ] || return 0
+	_SHALLOW_LOAD
+	# Every ref holding a leaving commit holds one of the oldest, none of whose parents leave
+	if (( ! ${#_SHALLOW} )) && [[ "$3" == <-> ]]; then
+		OLDEST=(${(f)"$(git rev-list --parents "$1" "^$2" 2>/dev/null | LC_ALL=C awk '{ c[NR] = $0; s[$1] = 1 }
+			END { for (i = 1; i <= NR; i++) { n = split(c[i], f, " "); m = 1; for (j = 2; j <= n; j++) if (f[j] in s) m = 0; if (m) print f[1] } }')"})
+		(( ${#OLDEST} )) && REFS=(${(f)"$(git for-each-ref --format='%(if)%(symref)%(then)%(else)%(refname)%(end)' \
+			"${(@)OLDEST/#/--contains=}" refs/remotes 2>/dev/null | LC_ALL=C grep -a .)"})
+	fi
+	if (( ! ${#REFS} )); then
+		print -r -- "$P $(_REMOTES_CONTAINING "$P" | head -1) pushed"
+		return 0
+	fi
+	for R in "${REFS[@]}"; do
+		# Its value as the last entry before <time>'s second left it,
+		# that entry's time, and the value that second's last entry left
+		AT=(${=$(git reflog show --format='%H %gd' --date=unix "$R" -- 2>/dev/null | LC_ALL=C awk -v t="$3" '
+			{ s = $NF; sub(/.*@\{/, "", s); sub(/\}$/, "", s) }
+			s !~ /^[0-9]+$/ { next }
+			s + 0 <= t + 0 && b == "" { b = $1 }
+			s + 0 < t + 0 { a = $1 " " s; exit }
+			END { print (a == "" ? "- -" : a), (b == "" ? "-" : b) }')})
+		if [ "${AT[1]:--}" = - ] || ! OUT=$(git rev-list --boundary "$1" "^$2" "^${AT[1]}" "^$R" 2>/dev/null); then
+			print -r -- "$P ${R#refs/remotes/} unknown"
+			return 0
+		fi
+		B=""
+		if _IS_ANCESTOR "$1" "$R"; then
+			_IS_ANCESTOR "$1" "${AT[1]}" || B=$1
+		else
+			# A walk stop outside both the new tip's history and what the ref held then is one it gained
+			for B in ${(f)"$(print -r -- "$OUT" | LC_ALL=C sed -n 's/^-//p')"} ""; do
+				[ -n "$B" ] && ! _IS_ANCESTOR "$B" "$2" && ! _IS_ANCESTOR "$B" "${AT[1]}" && break
+			done
+		fi
+		if [ -z "$B" ]; then
+			# A leaving commit made after the entry said to hold it shows a reflog on another clock
+			# than the journal's – a caller's `GIT_COMMITTER_DATE`, say – so its time tells nothing
+			B=$(git log --format='%ct %H' ${(f)"$(git merge-base --all "$1" "${AT[1]}" 2>/dev/null)"} "^$2" -- 2>/dev/null | \
+				LC_ALL=C sort -n | LC_ALL=C awk -v e="${AT[2]}" 'END { if ($1 + 0 > e + 0) print $2 }')
+			[ -n "$B" ] || continue
+			print -r -- "$B ${R#refs/remotes/} unknown"
+			return 0
+		fi
+		# Gained inside that second, before or after the run – no telling which
+		if [ "${AT[3]}" != - ] && _IS_ANCESTOR "$B" "${AT[3]}"; then
+			print -r -- "$B ${R#refs/remotes/} unknown"
+		else
+			print -r -- "$B ${R#refs/remotes/} since"
+		fi
+		return 0
+	done
+	return 0
+}
+
 # Refuses a commit that already exists on a remote – guarding the oldest commit an operation
 # touches covers the whole span, since every descendant of an unpushed commit is unpushed too
 # Override with `--allow-pushed` – never for a shallow clone's boundary commit
@@ -2911,17 +2976,26 @@ _MOVE_REF () {
 	# What a second signal stopping the run mid-move journals, where the ref moved meanwhile
 	_MOVING_REF=("${W[-3]}" "${W[-1]}" "${W[-2]}" "${${${W[${W[(i)-m]}+1]}#git edit: }%$_REFLOG_TAG}")
 	# A resume or an undo checks pushed history at its landing, as a first run did
-	# at its start – pushed while the pause waited, or since the run it takes back –
-	# the oldest commit leaving the branch reached by a remote branch means all after it are
-	if { [ ${#OPT_CONTINUE} -gt 0 ] || [ ${#OPT_UNDO} -gt 0 ]; } && [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ "$STATE_ALLOW_PUSHED" != 1 ]; then
+	# at its start – pushed while the pause waited, or since the run it takes back
+	# – an undo by each remote-tracking ref's reflog at that run's journaled time
+	if [ ${#OPT_UNDO} -gt 0 ] && [ ${#OPT_ALLOW_PUSHED} -eq 0 ]; then
+		local -a SINCE
+		SINCE=(${="$(_PUSHED_SINCE "${W[-1]}" "${W[-2]}" "${${_UNDONE_LINE%%$'\t'*}%% *}")"})
+		if (( ${#SINCE} )); then
+			case ${SINCE[3]} in
+				(since) PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, pushed since that run (on: ${SINCE[2]}) – nothing was undone" ;;
+				(unknown) PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, and it is pushed (on: ${SINCE[2]}), whose reflog doesn't show it there before that run – nothing was undone" ;;
+				(*) PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, and it is pushed (on: ${SINCE[2]}) – nothing was undone" ;;
+			esac
+			ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to undo anyway.\e[0m" >&2
+			exit 1
+		fi
+	fi
+	# A resume – the oldest commit leaving the branch reached by a remote branch means all after it are
+	if [ ${#OPT_CONTINUE} -gt 0 ] && [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ "$STATE_ALLOW_PUSHED" != 1 ]; then
 		local LEAVING=$(git rev-list --reverse "${W[-2]}..${W[-1]}" 2>/dev/null | head -1) ON
 		[ -n "$LEAVING" ] && ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 		if [ -n "$ON" ]; then
-			if [ ${#OPT_UNDO} -gt 0 ]; then
-				PRINT_ERR "Undoing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, and it is pushed (on: $ON) – nothing was undone"
-				ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to undo anyway.\e[0m" >&2
-				exit 1
-			fi
 			_CLEANUP_HOOK=""
 			PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, pushed while this paused (on: $ON) – nothing was applied"
 			ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2

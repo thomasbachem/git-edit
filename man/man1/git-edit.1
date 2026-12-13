@@ -1737,6 +1737,13 @@ or
 checks again at its landing: commits pushed while a pause waited, or since
 the run an undo takes back, refuse there too unless it is given \(em a pause
 keeps the run's own.
+An undo reads each remote\-tracking ref's reflog at the run's journaled time,
+so commits a ref held before the run go back freely \(em an upstream's that an
+.B \-\-onto
+brought in, or those of a pushed branch a land brought.
+Where a ref's reflog can't tell \(em it keeps no entry from before the run,
+the ref gained them within the run's own second, or an entry holds a commit
+dated after it \(em they count as pushed since.
 In a shallow clone the guard reads past the boundary, which git's own walk
 stops at: a commit the boundary a remote\-tracking ref holds names as its
 parent, or one below that parent, counts as pushed, and where that parent is
