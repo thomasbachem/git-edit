@@ -7425,17 +7425,42 @@ _SYNC_CHECKOUT () {
 				esac
 			fi
 		fi
-		# What no text merge takes stays as it is – a sync's entry still as before taking
-		# what landed, so the edits read as changes to that, never as a staged revert
+		# What no text merge takes stays as it is – a sync's entries still as before taking
+		# what landed, so the edits read as changes to that, never as a staged revert, a file
+		# kept on record, as a conflict's is, so no later sync or commit reads it as brought along
 		if [ -n "$WHY" ]; then
 			if [ "$WHY" = "not writable" ]; then
 				_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"
 			elif [ "$HOW" = carry ]; then
 				LEFT+=("$ITEM – $WHY")
-			elif [ "$SRC" != "$P" ] || [ "$I" != "$O" ]; then
+			# A submodule or directory renamed has no file to write
+			elif [ "$SRC" != "$P" ] && { [ "${N% *}" = 160000 ] || { [ -d "$CO/$SRC" ] && [ ! -L "$CO/$SRC" ]; }; }; then
 				LEFT+=("$NP – $WHY")
+			elif [ "$SRC" != "$P" ]; then
+				# A rename's new path takes what landed, as a conflict's does, the edits staying
+				# untracked at the old one – a case-only rename's one file taking the new name
+				if [ "$CO/$SRC" -ef "$CO/$P" ]; then
+					mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
+					L=""
+				else
+					if [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
+						_CARRY_TAKE "$CO" "$P" "$N" ""
+						case $? in
+							(1) _SYNC_UNWRITTEN "$SRC" "$P" "$ITEM" "changed while $WHILE"; continue ;;
+							(2) _SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"; continue ;;
+						esac
+					fi
+					L=", the edits left at $NS"
+				fi
+				_CARRY_QUEUE "$SRC" "$P"
+				(( ${+FB_TIP[$SRC]} )) && NOT_BROUGHT[$P]=$FBT
+				LEFT+=("$ITEM – $WHY$L")
 			else
-				_SYNC_QUEUE "$P" "$N" KEPT_EDITS "$NP ($WHY)"
+				# Staging as neither side has it stays, as it may be a peer's
+				if [ "$I" = "$O" ]; then _SYNC_QUEUE "$P" "$N" KEPT_EDITS "$NP ($WHY)"
+				elif [ "$I" = "$N" ]; then KEPT_EDITS+=("$NP ($WHY)")
+				else LEFT+=("$NP – $WHY, staged as neither side has it"); fi
+				[ -f "$CO/$P" ] && [ ! -L "$CO/$P" ] && NOT_BROUGHT[$P]=${HOOK_BASE:-$FBT}
 			fi
 			continue
 		fi

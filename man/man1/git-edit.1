@@ -2683,7 +2683,10 @@ attribute bars it, as git's own merges read it
 .RB ( \-merge ,
 .BR binary ,
 a configured driver of its own), keeps the edits as changes to what landed,
-never as a staged revert. A removal staged by hand stays staged. Each
+never as a staged revert, and is kept on record as a conflict is. Renamed,
+its new path takes what landed, the edits left untracked at the old one;
+staged as neither side has it, its staging stays. A removal staged by hand
+stays staged. Each
 case is named, none as the caller's. A file staged and edited both is left as
 it was, named with the
 .B \-\-carry
