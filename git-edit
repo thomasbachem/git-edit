@@ -80,7 +80,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	DIR_RESPELT DIR_STAYS DIR_TAKEN DIR_TO EDIT_TARGET EDITS_ABOVE EDITS_AT EDITS_BELOW EDITS_DERIVED EDITS_NEW EDITS_NNEW EDITS_NOLD EDITS_OLD EDITS_PATH EDITS_TIP_OK EDITS_UNDERIVED EXEC_BASE \
 	EXEC_CHANGED EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED \
 	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
-	LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
+	LEFT LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
 	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED MOVE_IN_PLACE \
 	MOVE_KIND MOVE_LAST MOVE_PART MOVE_RUN MOVE_SET MOVE_SORTED MOVE_SPAN MOVE_SPAN_NEW MOVE_SPAN_OLD MOVE_STALE MOVE_STEP \
 	MOVE_TO MSG_MAP OBJ_AT OLD ONTO_NEW_HEAD ONTO_ON_LINE ONTO_PINNED ONTO_REF ONTO_UPSTREAM OPEN_EDITOR_CMD OPEN_EDITOR_NAME OUT_LINES OZA OZB OPT_ABORT OPT_AFTER OPT_AT \
@@ -103,7 +103,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	STATE_ABSORBED STATE_ANCHORED STATE_OFF_TREE STATE_TAKEIN_SEEN STATE_TARGET STATE_TARGETS STATE_TIP_REFUSED \
 	STATE_TODO_LEFT STATE_TREE STATE_UPSTREAM STATE_VERIFY_CMD STATE_VERIFY_FAILED \
 	STATE_VERIFY_RESULT STATE_VERIFY_SPAN STATE_WORKTREE STATE_WT_OURS STEP STRAY_ARR STRAY_OPT T TARGET TARGETS TEXT_APART \
-	TEXT_VALUE TREE_BASE TREE_ENT TREE_SHA TT_IN_WAY TT_MOVED UNBROUGHT UNSURE_WT UNTOLD VALUE_FLAG VERIFY_APART VERIFY_VALUE WAIT_SECS WHOLE_GONE WHOLE_HEAD WHOLE_IDX WHOLE_PATHS \
+	TEXT_VALUE TREE_BASE TREE_ENT TREE_SHA TT_IN_WAY TT_MOVED UNBROUGHT UNSURE_WT UNTOLD UNWRITTEN VALUE_FLAG VERIFY_APART VERIFY_VALUE WAIT_SECS WHOLE_GONE WHOLE_HEAD WHOLE_IDX WHOLE_PATHS \
 	WHOLE_TREE WORKTREE_DIR WT_DEFAULT WT_HASH WT_OURS _ACTOR _ACTOR_ID _ACTOR_MAPPED _ACTOR_NAME _AT_PROMPT _BANNER_REPO \
 	_CALLER_ENV _CALLER_GCP _CALLER_GCP_SET _CAPTURE_DIR _CAPTURE_EXEC _CAPTURE_EXEC_ARGS \
 	_CAPTURE_PINS _CAPTURE_PIN_ARGS _CAPTURE_REWRITES _CLEANUP_HOOK _COLOR _CONFIG_ADOPTED \
@@ -6324,6 +6324,21 @@ _SYNC_NOTE_Q () {
 	return 0
 }
 
+# Leaves a file a sync could not write as it is – its entries still as before
+# taking what landed, so it never shows as a staged revert, kept on record,
+# the checkout's mark held for the carry it names – a carry's named as left
+_SYNC_UNWRITTEN () {
+	# Args: <source> <path> <item> – reads the caller's `HOW`, `HOOK_BASE`, `FB_TIP` and `OLD`,
+	# adding to its `LEFT`, or to its `UNWRITTEN` and `NOT_BROUGHT`
+	if [ "$HOW" = carry ]; then
+		LEFT+=("$3 – not writable")
+		return 0
+	fi
+	_CARRY_QUEUE "$1" "$2"
+	{ [ "$1" = "$2" ] || (( ${+FB_TIP[$1]} )); } && NOT_BROUGHT[$2]=${HOOK_BASE:-${FB_TIP[$1]:-$OLD}}
+	UNWRITTEN+=("$3")
+}
+
 # Brings <checkout> from <old> to <new> – the one implementation behind both the sync a run makes of
 # the checkout it moved and `--carry`: a file still as before takes what landed, edits merge onto it
 # where they merge cleanly, a conflict writing nothing, as they may be a peer's, a file standing
@@ -6340,10 +6355,10 @@ _SYNC_CHECKOUT () {
 	#       a drop's content and an undo's named apart – a carry puts the count
 	#       it carried into `REPLY`, exiting 1 where it leaves a path to merge by hand
 	local CO=$1 OLD=$2 NEW=$3 HOW=${4:-sync} TIP=${5:-$3} P SRC O N I IP HE MODE WTM WH TMPF OURS BLOB ERR DST WHY NP NS L ITEM
-	local HOOK_BASE FBE FBT FBN UNEDITED LINE Q HASHED UPTO OWN_HOOK CB BELOW _MERGE_FILE_IDS=-
+	local HOOK_BASE FBE FBT FBN UNEDITED LINE Q HASHED UPTO OWN_HOOK CB BELOW RO _MERGE_FILE_IDS=-
 	local -i RC K
 	local -x GIT_LITERAL_PATHSPECS=1
-	local -a CHANGED CLEAN CARRIED CONFLICTED MERGE_CMDS KEPT KEPT_EDITS GONE_EDITED LEFT DELETED FAILED STALE LOCKED IDX_LOCKED DBL DBL_KEPT
+	local -a CHANGED CLEAN CARRIED CONFLICTED MERGE_CMDS KEPT KEPT_EDITS GONE_EDITED LEFT DELETED FAILED STALE LOCKED IDX_LOCKED DBL DBL_KEPT UNWRITTEN
 	local DBL_HELD
 	local -a OWN_LATER
 	local -a DIFF_PATHS MODE_ONLY HOOKED PARTIAL BROUGHT RESYNCED BLOCKED REAPPLY ASK REBASE ORDER RF
@@ -7032,7 +7047,7 @@ _SYNC_CHECKOUT () {
 					_CARRY_TAKE "$CO" "$P" "" "$OURS"
 					case $? in
 						(1) LEFT+=("$ITEM – changed while $WHILE"); continue ;;
-						(2) LEFT+=("$ITEM – not writable"); continue ;;
+						(2) _SYNC_UNWRITTEN "$P" "$P" "$ITEM"; continue ;;
 					esac
 					if [ "$HOW" = carry ]; then ITEM+=" (outside your sparse checkout, its entry alone)" L=BROUGHT; else ITEM=$P L=CLEAN; fi
 				else
@@ -7070,7 +7085,7 @@ _SYNC_CHECKOUT () {
 				_CARRY_TAKE "$CO" "$P" "" "$HASHED"
 				case $? in
 					(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
-					(2) LEFT+=("$NP – not writable"); continue ;;
+					(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 				esac
 				if [ "$HOW" = carry ]; then ITEM="$NP (removed)" L=BROUGHT; else ITEM=$P L=CLEAN; fi
 				if [ -n "$I" ]; then _SYNC_NOTE_Q "$P" "" "$L" "$ITEM"; else set -A "$L" "${(@P)L}" "$ITEM"; fi
@@ -7140,7 +7155,7 @@ _SYNC_CHECKOUT () {
 					_CARRY_TAKE "$CO" "$P" "$HE" ""
 					case $? in
 						(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
-						(2) LEFT+=("$NP – not writable"); continue ;;
+						(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 					esac
 				fi
 				if [ "$HOW" = carry ]; then ITEM=$NP L=BROUGHT; else ITEM=$P L=CLEAN; fi
@@ -7222,7 +7237,7 @@ _SYNC_CHECKOUT () {
 			_CARRY_TAKE "$CO" "$P" "${HE:+$REPLY ${HE#* }}" "$OURS"
 			case $? in
 				(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
-				(2) LEFT+=("$NP – not writable"); continue ;;
+				(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 			esac
 			if [ "$HOW" = carry ]; then ITEM=$NP L=BROUGHT; else ITEM=$P L=CLEAN; fi
 			# An entry still on the base, a re-sync's or an older tip's, takes it too
@@ -7312,7 +7327,7 @@ _SYNC_CHECKOUT () {
 				TMPF=$CARRY_TMP
 				rm -f "$TMPF"
 				if ! mkdir -p "$CO/${P:h}" 2>/dev/null || ! ln -s -- "$(git cat-file blob "${N#* }")" "$TMPF" 2>/dev/null; then
-					LEFT+=("$ITEM – not writable")
+					_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"
 					continue
 				fi
 				if [ "$(_WORKTREE_HASH "$CO" "$SRC")" != "$OURS" ] || ! _CARRY_DEST_FREE "$CO" "$NEW" "$P" "$SRC"; then
@@ -7322,7 +7337,7 @@ _SYNC_CHECKOUT () {
 				fi
 				if ! _MOVE_ONTO "$TMPF" "$CO/$P"; then
 					rm -f "$TMPF"
-					LEFT+=("$ITEM – not writable")
+					_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"
 					continue
 				fi
 				# The old name goes, unless it is the new one by another case, which sheds its spelling
@@ -7377,7 +7392,9 @@ _SYNC_CHECKOUT () {
 		# What no text merge takes stays as it is – a sync's entry still as before taking
 		# what landed, so the edits read as changes to that, never as a staged revert
 		if [ -n "$WHY" ]; then
-			if [ "$HOW" = carry ]; then
+			if [ "$WHY" = "not writable" ]; then
+				_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"
+			elif [ "$HOW" = carry ]; then
 				LEFT+=("$ITEM – $WHY")
 			elif [ "$SRC" != "$P" ] || [ "$I" != "$O" ]; then
 				LEFT+=("$NP – $WHY")
@@ -7434,7 +7451,7 @@ _SYNC_CHECKOUT () {
 					_CARRY_TAKE "$CO" "$P" "$N" ""
 					case $? in
 						(1) LEFT+=("$ITEM – changed while $WHILE"); continue ;;
-						(2) LEFT+=("$ITEM – not writable"); continue ;;
+						(2) _SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"; continue ;;
 					esac
 				fi
 				_MERGE_CMD "$FBT" "$NEW" "$FBN" "$P" "$SRC"
@@ -7494,15 +7511,17 @@ _SYNC_CHECKOUT () {
 		L=$NP
 		[ "$HOW" = carry ] && L=$ITEM
 		rm -f "$TMPF"
-		# A rename into a new directory finds none in the checkout yet,
-		# and a file keeps the rest of its permissions
+		# A rename into a new directory finds none in the checkout yet, and a file keeps the rest of
+		# its permissions – a write-protected one too, replaced all the same, as git replaces one
 		[ "$SRC" = "$P" ] || mkdir -p "$CO/${P:h}" 2>/dev/null
-		if ! { cp -p "$CO/$SRC" "$TMPF" && cat "$OUTF" > "$TMPF"; } 2>/dev/null; then
+		RO=""
+		if ! { cp -p "$CO/$SRC" "$TMPF" && { cat "$OUTF" > "$TMPF" || { RO=1 && chmod u+w "$TMPF" && cat "$OUTF" > "$TMPF"; }; }; } 2>/dev/null; then
 			rm -f "$TMPF"
-			LEFT+=("$L – not writable")
+			_SYNC_UNWRITTEN "$SRC" "$P" "$L"
 			continue
 		fi
 		if [ "$MODE" = 100755 ]; then chmod +x "$TMPF"; else chmod -x "$TMPF"; fi
+		[ -n "$RO" ] && chmod u-w "$TMPF" 2>/dev/null
 		if [ "$(_WORKTREE_HASH "$CO" "$SRC")" != "$OURS" ] || { [ "$SRC" != "$P" ] && ! _CARRY_DEST_FREE "$CO" "$NEW" "$P" "$SRC"; }; then
 			rm -f "$TMPF"
 			LEFT+=("$L – changed while $WHILE")
@@ -7510,7 +7529,7 @@ _SYNC_CHECKOUT () {
 		fi
 		if ! _MOVE_ONTO "$TMPF" "$CO/$P"; then
 			rm -f "$TMPF"
-			LEFT+=("$L – not writable")
+			_SYNC_UNWRITTEN "$SRC" "$P" "$L"
 			continue
 		fi
 		# The old name goes, with the directories that leaves empty in one renamed whole
@@ -7686,9 +7705,9 @@ _SYNC_CHECKOUT () {
 				if [ "$L" = STALE ]; then LOCKED+=("$P"); else IDX_LOCKED+=("$P"); fi ;;
 		esac
 	done
-	# Brought to <new> – each path left recorded, or for whoever's it is –
-	# bar what git or a locked index kept back, which the carry from the mark brings
-	if (( ${#STALE} + ${#LOCKED} + ${#IDX_LOCKED} )); then
+	# Brought to <new> – each path left recorded, or for whoever's it is – bar what git,
+	# a locked index or a file not writable kept back, which the carry from the mark brings
+	if (( ${#STALE} + ${#LOCKED} + ${#IDX_LOCKED} + ${#UNWRITTEN} )); then
 		_BROUGHT_HOLD "$CO" "$OLD"
 	else
 		_BROUGHT_PUT "$CO" "$NEW"
@@ -7771,7 +7790,8 @@ _SYNC_CHECKOUT () {
 	(( ${#LOCKED} )) && PRINT_TEXT "Not brought along – git refused%s, the index still on the $FORMER content: %s" 33 "${ERR:+ ($ERR)}" "$(_SOME_PATHS "${LOCKED[@]}")"
 	# Files kept as they are, their entries alone left behind – committed as staged, they take it back
 	(( ${#IDX_LOCKED} )) && PRINT_TEXT "Index entries not re-synced, the index was locked – they still hold the $FORMER content: %s" 33 "$(_SOME_PATHS "${IDX_LOCKED[@]}")"
-	(( ${#STALE} + ${#LOCKED} + ${#IDX_LOCKED} )) && _CARRY_TODO "$CO" "$OLD" "Bring those along once that is cleared: %s"
+	(( ${#UNWRITTEN} )) && PRINT_TEXT "Not brought along – not writable, left as they were, as changes to what landed: %s" 33 "$(_ALL_PATHS "${UNWRITTEN[@]}")"
+	(( ${#STALE} + ${#LOCKED} + ${#IDX_LOCKED} + ${#UNWRITTEN} )) && _CARRY_TODO "$CO" "$OLD" "Bring those along once that is cleared: %s"
 	_INDEX_FLAGS_BACK "$CO" ""
 	(( ${#GONE_EDITED} )) && PRINT_TEXT "Removed by the $NOUN – your edits to them stay, untracked: %s" 33 "$(_ALL_PATHS "${GONE_EDITED[@]}")"
 	(( ${#DELETED} )) && PRINT_TEXT "Deleted in your checkout – they stay deleted: %s" 33 "$(_ALL_PATHS "${DELETED[@]}")"

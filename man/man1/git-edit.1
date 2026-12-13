@@ -2636,7 +2636,12 @@ among the merged files where its file merged. Staging in the way of an entry
 that landed \(em files staged under a path where a file lands, or a file
 staged where a directory goes \(em stays staged too, whether staged as the sync
 runs or before, the path left as it was and named, never as come along. A file a peer writes between the sync's read and its write stays as
-written, named as changed while it ran.
+written, named as changed while it ran. A write\-protected file is replaced,
+as git replaces one, and stays write\-protected. One the sync can't write at
+all, in a directory it can't write to say, stays as it was, its index entry
+taking what landed, kept on record and named with the bare
+.B "git edit \-\-carry"
+that brings it along once it can be written.
 .PP
 A renamed file's edits follow it to the new path, its destination landing on
 its own where they can't. Edits on a file the move removed stay, untracked.
