@@ -13479,6 +13479,7 @@ _COMPOSE_INPUTS () {
 	rm -f "$IDX"
 	GIT_INDEX_FILE=$IDX git read-tree "$WHOLE_HEAD" || exit 1
 	WHOLE_PATHS=()
+	local -A PATCHED_BY
 	# Patches as cut, paths read from the top as `git apply` reads them – byte for byte,
 	# whatever the repo's whitespace settings would strip, refuse or match loosely
 	for FILE in "${PATCHES[@]}"; do
@@ -13486,10 +13487,27 @@ _COMPOSE_INPUTS () {
 			PRINT_ERR "--patch ${FILE:t} does not apply to the tip: ${ERR//$'\n'/ }"
 			exit 1
 		fi
+		# Each path the first patch changing it names, for a put or removal naming it too
+		(( ${#PUTS} + ${#RMS} )) || continue
+		for P in ${(0)"$(GIT_INDEX_FILE=$IDX git diff-index -z --cached --name-only "$WHOLE_HEAD")"}; do
+			(( ${+PATCHED_BY[$P]} )) || PATCHED_BY[$P]=${FILE:t}
+		done
 	done
 	[ ${#PATCHES} -gt 0 ] && WHOLE_PATHS+=(${(0)"$(GIT_INDEX_FILE=$IDX git diff-index -z --cached --name-only "$WHOLE_HEAD")"})
 	for P in "${TAKEN[@]}"; do
 		(( ${WHOLE_PATHS[(Ie)$P]} )) && _REFUSE_TAKEN_TWICE "$P" --patch
+	done
+	# Applied first, a patch's change would go under the put's whole file or with the removal
+	for P in "${RMS[@]}"; do
+		(( ${+PATCHED_BY[$P]} )) || continue
+		PRINT_ERR "--rm $P: also changed by --patch ${PATCHED_BY[$P]} – a removal takes the path alone"
+		exit 1
+	done
+	for P in "${PUTS[@]}"; do
+		(( ${+PATCHED_BY[$P]} )) || continue
+		PRINT_ERR "--put $P: also changed by --patch ${PATCHED_BY[$P]} – the put replaces the whole file, that change with it"
+		ECHO_E "\e[0;31m  Nothing landed – put the file with the patch's change made in it, or cut its hunks for $(_SHQ "$P") out of the patch.\e[0m" >&2
+		exit 1
 	done
 	# A put keeps the mode the tip gives the path – a new one takes what `git add` would give the
 	# checkout's file, the source's where the checkout lacks one, as sources are often 644 copies

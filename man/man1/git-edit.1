@@ -1216,7 +1216,9 @@ to merge it with \(em and
 .B \-\-chmod
 and
 .B \-\-rm
-set a bit and remove a path. Every path an input changes is checked against
+set a bit and remove a path \(em a removal takes its path alone, and a put
+or removal of a path a patch changes refuses, naming both, as either would
+lose the patch's change there. Every path an input changes is checked against
 other callers' landings as whole files are, as an edit or a patch built from a
 checkout file that predates one takes it back all the same \(em or against
 .BR \-\-base ,
