@@ -22974,17 +22974,23 @@ _CONTINUE_EDIT () {
 			_PAUSE_EXIT 2 conflict
 		fi
 	elif [ "$HEAD_NOW" = "$STATE_TARGET" ]; then
-		# Authoring done – amend the target with whatever changed, a subject it
+		# Authoring done – amend the target with whatever changed, a subject or message it
 		# already has changing nothing, as `-M` finds such a message unchanged
-		local MSG_NOW NEW_SUBJECT=$SUBJECT_VALUE
+		local MSG_NOW NEW_SUBJECT=$SUBJECT_VALUE NEW_TEXT=$TEXT_VALUE
+		MSG_NOW=$(git log -1 --format='%B%x00' HEAD)
+		MSG_NOW=${MSG_NOW%$'\0'}
 		if [ -n "$SUBJECT_VALUE" ] && _SUBJECT_REPLACED HEAD "$SUBJECT_VALUE"; then
-			MSG_NOW=$(git log -1 --format='%B%x00' HEAD)
-			[ "$REPLY" = "${MSG_NOW%$'\0'}" ] && NEW_SUBJECT=""
+			[ "$REPLY" = "$MSG_NOW" ] && NEW_SUBJECT=""
 		fi
-		if [ -z "$(git status --porcelain --untracked-files=normal)" ] && [ -z "$TEXT_VALUE$NEW_SUBJECT" ] && \
-		   { [ "$STATE_MESSAGE" != editor ] || _IS_NON_INTERACTIVE; }; then
+		# As the amend writes it, `-m` completing its last line
+		[ -n "$TEXT_VALUE" ] && [ "${TEXT_VALUE%$'\n'}"$'\n' = "$MSG_NOW" ] && NEW_TEXT=""
+		# A message given stands in for the editor's
+		if [ -z "$(git status --porcelain --untracked-files=normal)" ] && [ -z "$NEW_TEXT$NEW_SUBJECT" ] && \
+		   { [ -n "$TEXT_VALUE$SUBJECT_VALUE" ] || [ "$STATE_MESSAGE" != editor ] || _IS_NON_INTERACTIVE; }; then
 			_CLEANUP_HOOK=""
-			if [ -n "$SUBJECT_VALUE" ]; then
+			if [ -n "$TEXT_VALUE" ]; then
+				PRINT_ERR "Nothing to amend – no changes in the worktree, and the commit's message already reads as --text gives it"
+			elif [ -n "$SUBJECT_VALUE" ]; then
 				PRINT_ERR "Nothing to amend – no changes in the worktree, and the commit's subject already reads as --subject gives it"
 			else
 				PRINT_ERR "Nothing to amend – no changes in the worktree and no --text"

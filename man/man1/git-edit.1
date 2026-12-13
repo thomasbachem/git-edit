@@ -1636,7 +1636,10 @@ for a subject alone, a
 .B \-M \-\-text
 command that, run as printed, puts it back under the new subject on the
 landed commit, blank lines kept bar trailing ones. A new message with a body
-of its own gets no such command.
+of its own gets no such command. The message the commit already has changes
+nothing: an edit pause's
+.B \-\-continue
+with no other change refuses, as with nothing to amend.
 .TP
 .B \-\-subject \fIline\fR
 With
