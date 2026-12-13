@@ -12509,6 +12509,14 @@ GIT_EXEC () {
 	_VERIFY_CONFIGURED && _REQUIRE_CURRENT "$REF" "$ORIG_HEAD"
 	if ! _VERIFY_REWRITE "$WT" "$NEW_HEAD" "$ORIG_HEAD" "$EXEC_PLACED"; then
 		ECHO_E "\e[0;31m  Built history is at $NEW_HEAD – --no-verify runs the command again unchecked, or land that history as is: git edit --exec --no-verify --base=${ORIG_HEAD:0:12} -- git reset --hard ${NEW_HEAD:0:12}\e[0m" >&2
+		# That landing places nothing, so the cut `--at` named stays below what it lands
+		# – a move of those commits, already in place, takes them in
+		if (( ${#_JOIN_TAGS} )); then
+			local -a PLACED=(${=EXEC_PLACED})
+			local SPAN=${PLACED[1]:0:12}
+			(( ${#PLACED} > 1 )) && SPAN+="..${PLACED[-1]:0:12}"
+			ECHO_E "\e[0;31m  That landing leaves ${_AT_TAG#refs/tags/} below what this run placed – then run git edit --move=$SPAN --at=${_AT_TAG#refs/tags/} for the cut to take it in\e[0m" >&2
+		fi
 		exit 1
 	fi
 	_VERIFY_NO_RESUME=false
