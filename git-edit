@@ -29217,10 +29217,21 @@ _SELFTEST_JOBS () {
 
 # ---------------------------------------- ARGUMENT PARSING ----------------------------------------
 
+# `help` is `-h` only as the first word, where `git help` puts it, a commit or path anywhere else
+# – and not even there where a commit bears the name, as each reading would drop the other's run
+if [[ $1 == help ]] && git rev-parse -q --verify 'help^{commit}' >/dev/null 2>&1; then
+	PRINT_ERR "'help' names a commit here as well as the usage, so nothing was done"
+	ECHO_E "\e[0;31m  'git edit -h' prints the usage – the commit takes its mode's flag first (git edit -e help) or its SHA.\e[0m" >&2
+	exit 1
+fi
 # `-h <topic>...`, the manual's entries for flags or sections, ahead of the scan and the parser,
 # which would read a topic spelled as a flag as that flag, or as a missing value after one
 if [[ $1 == (-h|help) && $# -ge 2 ]]; then
 	_HELP_TOPICS "${@:2}"
+	exit 0
+fi
+if [[ $1 == help ]]; then
+	USAGE
 	exit 0
 fi
 
@@ -29299,8 +29310,8 @@ if ! zparseopts -D -E -F -- {e,-edit}=OPT_EDIT {m,-message}=OPT_MESSAGE {M,-rewo
 fi
 [ -n "$PARSE_ERR" ] && rm -f "$PARSE_ERR"
 
-# -h/--help/help
-if [[ ${#OPT_HELP} -gt 0 || $1 == "help" ]]; then
+# -h/--help
+if [ ${#OPT_HELP} -gt 0 ]; then
 	USAGE
 	exit 0
 fi
