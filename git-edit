@@ -98,7 +98,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	STATE_ALLOW_MODE_CHANGE STATE_ALLOW_PUSHED STATE_AMENDED STATE_BELOW STATE_BRANCH STATE_CAPTURE STATE_CAUGHT STATE_DEPTH STATE_DROPPED STATE_FILES \
 	STATE_FIXUP STATE_FOLD STATE_FORK STATE_HEAD_WITH_FIXUP STATE_MAINDIR STATE_MARKED STATE_MESSAGE \
 	STATE_MODE_STRAY STATE_MOVED STATE_NO_VERIFY STATE_OPERATION STATE_ORIG_HEAD STATE_PATHSPECS STATE_PLACED \
-	STATE_PLACE_AT STATE_PLACE_LABEL STATE_REBASEBASE STATE_REPLAY_TIP STATE_RESOLVED STATE_RRPRE STATE_RRPRE_SET \
+	STATE_PLACE_AT STATE_PLACE_LABEL STATE_PUSHED_HELD STATE_PUSHED_HELD_SET STATE_REBASEBASE STATE_REPLAY_TIP STATE_RESOLVED STATE_RRPRE STATE_RRPRE_SET \
 	STATE_ACTOR_ID STATE_ACTOR_NAME STATE_ACTOR_SET STATE_FLAG_SKIPS STATE_REPLAY STATE_SKIPPED STATE_SPAN STATE_SQUASH_GROUPS STATE_SQUASH_TARGET STATE_STAGEDTREE STATE_STOPS STATE_STOP_HEAD \
 	STATE_ABSORBED STATE_ANCHORED STATE_OFF_TREE STATE_TAKEIN_SEEN STATE_TARGET STATE_TARGETS STATE_TIP_REFUSED \
 	STATE_TODO_LEFT STATE_TREE STATE_UPSTREAM STATE_VERIFY_CMD STATE_VERIFY_FAILED \
@@ -2285,29 +2285,48 @@ _GUARD_SHALLOW () {
 
 # Prints a commit that leaves the branch as <old-tip> becomes <new-tip> and a remote-tracking ref
 # holds, nothing where none does – wherever that ref's tip stands, past the old tip or beside it
+# – the history of each <held> passed over, as pushed already when a pause recorded them
 _PUSHED_LEAVING () {
-	# Args: <old-tip> <new-tip>
-	local B
-	_IS_ANCESTOR "$1" "$2" && return 0
-	if _IS_PUSHED "$1"; then
-		print -r -- "$1"
+	# Args: <old-tip> <new-tip> [<held>...]
+	local B O=$1 N=$2 H
+	shift 2
+	_IS_ANCESTOR "$O" "$N" && return 0
+	if _IS_PUSHED "$O"; then
+		for H in "$@"; do _IS_ANCESTOR "$O" "$H" && return 0; done
+		print -r -- "$O"
 		return 0
 	fi
 	# The walk down from the old tip stops at a pushed commit or the new tip's history
-	# – a stop outside that history is one leaving the branch
-	for B in ${(f)"$(git rev-list --boundary "$1" "^$2" --not --remotes 2>/dev/null | LC_ALL=C sed -n 's/^-//p')"}; do
-		if ! _IS_ANCESTOR "$B" "$2"; then
-			print -r -- "$B"
-			return 0
-		fi
+	# – a stop outside that history, and any held one's, is one leaving the branch
+	for B in ${(f)"$(git rev-list --boundary "$O" "^$N" "${@/#/^}" --not --remotes 2>/dev/null | LC_ALL=C sed -n 's/^-//p')"}; do
+		_IS_ANCESTOR "$B" "$N" && continue
+		for H in "$@"; do _IS_ANCESTOR "$B" "$H" && continue 2; done
+		print -r -- "$B"
+		return 0
 	done
 	# A shallow clone's boundary hides from that walk what is pushed past it – asked of each
 	_SHALLOW_LOAD
 	(( ${#_SHALLOW} )) || return 0
-	for B in ${(f)"$(git rev-list --reverse "$1" "^$2" --not --remotes 2>/dev/null)"}; do
+	for B in ${(f)"$(git rev-list --reverse "$O" "^$N" "${@/#/^}" --not --remotes 2>/dev/null)"}; do
 		_SHALLOW_HOLDER "$B" >/dev/null && { print -r -- "$B"; return 0; }
 	done
 	return 0
+}
+
+# Prints where remote-tracking refs hold the history of each <tip> – the newest commits they
+# hold, or the tip itself where they hold it whole – for `_PUSHED_LEAVING` to pass over
+_PUSHED_HELD () {
+	# Args: <tip>...
+	local T
+	local -a TIPS
+	# No walk through all of history where no remote-tracking ref could hold any of it
+	[ -n "$(git for-each-ref --count=1 refs/remotes 2>/dev/null)" ] || return 0
+	for T in "$@"; do
+		[ -n "$T" ] || continue
+		if _IS_PUSHED "$T"; then print -r -- "$T"; else TIPS+=("$T"); fi
+	done
+	(( ${#TIPS} )) || return 0
+	git rev-list --boundary "${TIPS[@]}" --not --remotes 2>/dev/null | LC_ALL=C sed -n 's/^-//p' | LC_ALL=C sort -u
 }
 
 # Prints "<commit> <ref> <how>" for a commit leaving the branch as <old-tip> becomes <new-tip> that
@@ -2993,11 +3012,17 @@ _MOVE_REF () {
 	fi
 	# A resume by every commit leaving the branch, as one set can have several oldest around a merge
 	if [ ${#OPT_CONTINUE} -gt 0 ] && [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ "$STATE_ALLOW_PUSHED" != 1 ]; then
-		local LEAVING=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}") ON
+		local LEAVING=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}") ON WHEN="pushed while this paused" SINCE
+		# One pushed already as it paused is no push while it waited – any other leaving commit
+		# pushed since is named first, a pause an older build took naming none
+		if [ -n "$LEAVING" ] && [ -n "$STATE_PUSHED_HELD_SET" ]; then
+			SINCE=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}" ${=STATE_PUSHED_HELD})
+			if [ -n "$SINCE" ]; then LEAVING=$SINCE; else WHEN="pushed already as this paused"; fi
+		fi
 		[ -n "$LEAVING" ] && ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 		if [ -n "$ON" ]; then
 			_CLEANUP_HOOK=""
-			PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, pushed while this paused (on: $ON) – nothing was applied"
+			PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, $WHEN (on: $ON) – nothing was applied"
 			ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
 			_PAUSE_EXIT 1 retry
 		fi
@@ -20743,6 +20768,24 @@ _ONTO_FORK_POINT () {
 	fi
 }
 
+# Refuses a replant taking a pushed commit off the branch, one below the fork it starts above too
+# – which a `--base` over commits the upstream lacks leaves out, as does the upstream's own rewrite
+_GUARD_ONTO_LEAVING () {
+	# Args: <old tip> <upstream> <fork>
+	[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && return 0
+	local C ON
+	C=$(_PUSHED_LEAVING "$1" "$2")
+	[ -n "$C" ] || return 0
+	ON=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
+	if _IS_ANCESTOR "$C" "$3"; then
+		PRINT_ERR "Commit ${C:0:7} is already pushed (on: ${ON:-a remote-tracking ref}) – it lies below ${3:0:7}, the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	else
+		PRINT_ERR "Commit ${C:0:7} is already pushed (on: ${ON:-a remote-tracking ref})"
+	fi
+	ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to override.\e[0m" >&2
+	exit 1
+}
+
 # Replays the current branch onto `$ONTO_UPSTREAM`, deriving the fork point rather than
 # taking it as an argument – automates the rebase-onto-a-rewritten-main sequence: find
 # the fork, report what each side carries, replay in an isolated worktree, CAS the branch
@@ -20808,6 +20851,7 @@ GIT_ONTO () {
 	# where a replay of nothing would land it, a fast-forward unless the upstream
 	# rewrote what it holds, and its checkout comes along as after any landing
 	if [ -z "${SPAN[1]}" ]; then
+		_GUARD_ONTO_LEAVING "$ORIG_HEAD" "$UPSTREAM_FULL" "$FORK"
 		_GUARD_ONTO_CHECKOUT_CLEAN "$MAIN_DIR" "$FORK" "$UPSTREAM_FULL" "$REF"
 		local HOW="fast-forwarded by $(git rev-list --count "$ORIG_HEAD..$UPSTREAM_FULL" 2>/dev/null) commit(s) to $ONTO_UPSTREAM (${UPSTREAM_FULL:0:7})"
 		git merge-base --is-ancestor "$ORIG_HEAD" "$UPSTREAM_FULL" 2>/dev/null || \
@@ -20830,6 +20874,7 @@ GIT_ONTO () {
 	# the other rewriting modes apply hold here – anchored on the oldest,
 	# which covers the rest since no descendant of an unpushed commit is pushed
 	_GUARD_UNPUSHED "${SPAN[1]}"
+	_GUARD_ONTO_LEAVING "$ORIG_HEAD" "$UPSTREAM_FULL" "$FORK"
 	_GUARD_NO_MERGE_SPAN "${SPAN[1]}"
 	_GUARD_ONTO_CHECKOUT_CLEAN "$MAIN_DIR" "$FORK" "$UPSTREAM_FULL" "$REF"
 
@@ -23778,7 +23823,10 @@ _SAVE_STATE () {
 		# And a mode change a continue let through – the landing must not refuse what a stop allowed
 		if [ "$STATE_ALLOW_MODE_CHANGE" = "1" ]; then echo "allow_mode_change=1"; fi
 		# And a rewrite of pushed history the run was allowed, which the resume's landing checks again
-		if [ ${#OPT_ALLOW_PUSHED} -gt 0 ] || [ "$STATE_ALLOW_PUSHED" = "1" ]; then echo "allow_pushed=1"; fi
+		if [ ${#OPT_ALLOW_PUSHED} -gt 0 ] || [ "$STATE_ALLOW_PUSHED" = "1" ]; then echo "allow_pushed=1"
+		# Else what was pushed as it first paused, which that check tells from a push while it waited
+		elif [ -n "$STATE_PUSHED_HELD_SET" ]; then print -r -- "pushed_held=$STATE_PUSHED_HELD"
+		elif [ -n "$AT" ]; then print -r -- "pushed_held=${(j: :)${(f)"$(_PUSHED_HELD "$AT" "$REPLAYED")"}}"; fi
 		# And a gate the run declined, and the trees resolvers staged
 		# at earlier stops, which the gate checks in the default tier
 		if [ ${#OPT_NO_VERIFY} -gt 0 ] || [ "$STATE_NO_VERIFY" = 1 ]; then echo "no_verify=1"; fi
@@ -23884,6 +23932,7 @@ _LOAD_STATE () {
 	STATE_TARGETS=""
 	STATE_ALLOW_MODE_CHANGE=""
 	STATE_ALLOW_PUSHED=""
+	STATE_PUSHED_HELD="" STATE_PUSHED_HELD_SET=""
 	STATE_MODE_STRAY=""
 	STATE_RESOLVED=""
 	STATE_SQUASH_TARGET=""
@@ -23961,6 +24010,7 @@ _LOAD_STATE () {
 			targets)         STATE_TARGETS=$VAL ;;
 			allow_mode_change) STATE_ALLOW_MODE_CHANGE=$VAL ;;
 			allow_pushed)    STATE_ALLOW_PUSHED=$VAL ;;
+			pushed_held)     STATE_PUSHED_HELD=$VAL STATE_PUSHED_HELD_SET=1 ;;
 			mode_stray)      STATE_MODE_STRAY=$VAL ;;
 			resolved)        STATE_RESOLVED=$VAL ;;
 			squash_target)   STATE_SQUASH_TARGET=$VAL ;;

@@ -814,6 +814,9 @@ author, date and subject), where there is one.
 names the commit the branch's own work starts above, a SHA below its tip:
 the replay takes what follows it, and the commits up to it stay out, those
 \fIupstream\fR holds in no form by patch id listed.
+Each commit a replant takes off the branch is guarded as pushed, those below
+\fIsha\fR that \fIupstream\fR lacks too, as is a branch with none of its own
+moved onto an \fIupstream\fR that rewrote what it held.
 .IP
 Before replaying it reports what \fIupstream\fR gained and which of the
 branch's commits it already carries by patch id \(em dropped by the replay
@@ -1737,6 +1740,8 @@ or
 checks again at its landing: commits pushed while a pause waited, or since
 the run an undo takes back, refuse there too unless it is given \(em a pause
 keeps the run's own.
+A resume tells one pushed already as the run paused, by a hook say, from one
+pushed while it waited, as the pause records what was pushed then.
 An undo reads each remote\-tracking ref's reflog at the run's journaled time,
 so commits a ref held before the run go back freely \(em an upstream's that an
 .B \-\-onto
