@@ -1664,7 +1664,10 @@ in place of a temporary one; it stays after the run for the next to reuse.
 .IP
 An existing worktree is reused only detached and clean: one holding a branch
 or tracked changes refuses, and under a gate so does one holding untracked
-files \(em in the default path those are removed instead. It must be a worktree of this
+files \(em in the default path those are removed instead. So does one holding
+an untracked file where the commit the run starts from has a path, naming it,
+as the reset there would overwrite it; an ignored one git itself treats as
+expendable. It must be a worktree of this
 repository, with no rebase, merge, cherry\-pick or revert in progress outside
 the default path.
 .IP

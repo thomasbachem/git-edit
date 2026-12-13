@@ -28128,6 +28128,35 @@ _REMOVE_FRESH_WORKTREE () {
 	rm -rf "$1"
 }
 
+# Sets `reply` to the untracked files in <worktree> where <commit> has a path of its own – at
+# the file or at one of its directories, a file there – folding case as `core.ignorecase` does
+_UNTRACKED_IN_THE_WAY () {
+	# Args: <worktree> <commit>
+	local E P
+	local -a U F N Y
+	local -A T
+	local -i K
+	U=(${(0)"$(git -C "$1" ls-files -z -o --exclude-standard 2>/dev/null)"})
+	F=("${U[@]}")
+	for E in ${(0)"$(git -C "$1" ls-tree -r -t -z --full-tree "$2" 2>/dev/null)"}; do
+		N+=("${E#*$'\t'}") Y+=("${${E%%$'\t'*}[(w)2]}")
+	done
+	if [ "$(git -C "$1" config --type=bool core.ignorecase 2>/dev/null)" = true ]; then
+		_FOLD_CASE "${N[@]}"; N=("${reply[@]}")
+		_FOLD_CASE "${U[@]}"; F=("${reply[@]}")
+	fi
+	for (( K = 1; K <= ${#N}; K++ )); do T[${N[K]}]=${Y[K]}; done
+	reply=()
+	for (( K = 1; K <= ${#U}; K++ )); do
+		P=${F[K]}
+		if (( ${+T[$P]} )); then reply+=("${U[K]}"); continue; fi
+		while [[ $P == */* ]]; do
+			P=${P%/*}
+			[[ ${T[$P]-tree} == tree ]] || { reply+=("${U[K]}"); break; }
+		done
+	done
+}
+
 # Sets up the worktree a drop, edit or squash runs in, at <commit> – the `-C` path,
 # checked and reused, else a temp one that goes with the run unless a pause keeps it –
 # into `WORKTREE_DIR`, with `WT_OURS` set for the temp one
@@ -28244,9 +28273,20 @@ _PREPARE_RUN_WORKTREE () {
 	# A previous killed run's rebase, cleared – removed outright where `rebase --abort` chokes on it
 	git -C "$WORKTREE_DIR" rebase --abort 2>/dev/null
 	[ -n "$GD" ] && rm -rf "$GD/rebase-merge" "$GD/rebase-apply"
-	local CMD="git -C ${(q-)WORKTREE_DIR} reset --hard ${(q-)AT}"
+	# `--keep`, as tracked changes are refused above – it refuses an untracked file where <commit>
+	# has a path, never stored, so lost for good, and like git takes an ignored one as expendable
+	local CMD="git -C ${(q-)WORKTREE_DIR} reset --keep ${(q-)AT}" ERR
 	PRINT_CMD "$CMD"
-	eval "$CMD" >/dev/null || { PRINT_ERR "Could not reset $WORKTREE_DIR to ${AT:0:7}"; exit 1; }
+	if ! ERR=$(eval "$CMD" 2>&1 >/dev/null); then
+		_UNTRACKED_IN_THE_WAY "$WORKTREE_DIR" "$AT"
+		if (( ${#reply} )); then
+			PRINT_ERR "-C/--dir path '$WORKTREE_DIR' holds untracked files where ${AT:0:7} has its own, which a reset there would overwrite: $(_JOIN_PATHS "${(F)reply}") – nothing ran"
+			ECHO_E "\e[0;31m  Move or remove them there, or name a scratch path.\e[0m" >&2
+		else
+			PRINT_ERR "Could not reset $WORKTREE_DIR to ${AT:0:7}: ${${(f)ERR}[1]}"
+		fi
+		exit 1
+	fi
 	_LINK_WORKTREE_EXTRAS "$WORKTREE_DIR"
 }
 

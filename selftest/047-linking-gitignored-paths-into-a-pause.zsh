@@ -78,7 +78,7 @@ _ST_EQ "the drop applies with the gate on" "$RC" "0"
 _ST_OUT_HAS "after linking into the auto-isolated worktree" 'Linked into the worktree: node_modules'
 _ST_OUT_HAS "and verifying there" 'Verified 1 commit'
 
-# The reused --dir branch (reset --hard sync) must link too – one run to
+# The reused --dir branch (reset --keep sync) must link too – one run to
 # create the worktree, strip the link, and the next has to restore it
 local WL_DIR=$TMP/wl-reuse
 # Disposable targets, so neither drop consumes the commit
