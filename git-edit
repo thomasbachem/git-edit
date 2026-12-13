@@ -19464,7 +19464,10 @@ _SPLIT_APPLY () {
 			if [ "$VERIFY_OK" != "true" ]; then
 				# No pause – a split's halves re-derive from its own worktree,
 				# so a refusal leaves the authoring in place for another `--continue`
+				# The trailer keeps naming the output the gate saved, as every mode's with no pause does
+				local LOGNOTE=${(M)_LAST_ERROR% – output in *}
 				PRINT_ERR "Verification failed at ${_VERIFY_FAILED:0:7} – the split was not applied"
+				_LAST_ERROR+=$LOGNOTE
 				[ -n "$STATE_WORKTREE" ] && PRINT_TEXT "Fix it in %s, then 'git edit --continue' – or 'git edit --abort'." 33 "$STATE_WORKTREE"
 				exit 1
 			fi
