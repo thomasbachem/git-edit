@@ -26,7 +26,7 @@ _ST_EQ "the file still write-protected" "$(command ls -l f | cut -c1-4)" "-r--"
 _ST_EQ "its entry what landed" "$(git rev-parse :f)" "$(git rev-parse HEAD:f)"
 # Root writes into any directory – the rest is moot there
 if [ ! -w ro ]; then
-	_ST_OUT_HAS "naming one in a directory not writable as not brought along" 'Not brought along – not writable.*: ro/g$'
+	_ST_OUT_HAS "naming one in a directory not writable as not brought along" 'Not brought along – left as they were.*: ro/g (not writable)$'
 	_ST_OUT_HAS "with the carry that brings it along" 'git edit --carry'
 	_ST_EQ "its edits left on the old content" "$(sed -n '2p;8p' ro/g | tr '\n' ' ')" "LINE2 E8 "
 	_ST_EQ "its entry taking what landed, no staged revert" "$(git rev-parse :ro/g)" "$(git rev-parse HEAD:ro/g)"

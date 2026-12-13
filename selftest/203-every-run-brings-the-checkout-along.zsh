@@ -136,7 +136,7 @@ _SY_STAND_IN "$TMP/sy5-git" '*" merge-file -p "*' "echo 'peer wrote this' > ${(q
 OUT=$(PATH="$TMP/sy5-git:$PATH" GIT_EDIT_NO_AUTO_OPEN=1 "$SELF" --land=feat </dev/null 2>&1)
 RC=$?
 _ST_EQ "a peer's write during the sync is kept as written" "$RC:$(<e.txt)" "0:peer wrote this"
-_ST_OUT_HAS "named as changed while it ran" 'e.txt – changed while it ran'
+_ST_OUT_HAS "named as changed while it ran" 'e.txt (changed while it ran)'
 _ST_EQ "staging in a path's way stays, the path not written" "$(git show :d):$([ -e d/n.txt ] || echo absent)" "staged:absent"
 _ST_OUT_HAS "named with what is in its way" 'd/n.txt – '
 git worktree remove --force "$TMP/sy5-wt"

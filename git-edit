@@ -6356,19 +6356,20 @@ _MERGE_ATTR_BARS () {
 	[ -n "$(git -C "$1" config --get "merge.${A[3]}.driver" 2>/dev/null)" ]
 }
 
-# Leaves a file a sync could not write as it is – its entries still as before
-# taking what landed, so it never shows as a staged revert, kept on record,
-# the checkout's mark held for the carry it names – a carry's named as left
+# Leaves a file a sync did not write as it is – not writable, or changed by a peer since its read –
+# its entries still as before taking what landed, so it never shows as a staged revert, kept on
+# record, the checkout's mark held for the carry it names – a carry's named as left
 _SYNC_UNWRITTEN () {
-	# Args: <source> <path> <item> – reads the caller's `HOW`, `HOOK_BASE`, `FB_TIP` and `OLD`,
-	# adding to its `LEFT`, or to its `UNWRITTEN` and `NOT_BROUGHT`
+	# Args: <source> <path> <item> [<why>, `not writable` by default] – reads the caller's `HOW`,
+	# `HOOK_BASE`, `FB_TIP` and `OLD`, adding to its `LEFT`, or to its `UNWRITTEN` and `NOT_BROUGHT`
+	local WHY=${4:-not writable}
 	if [ "$HOW" = carry ]; then
-		LEFT+=("$3 – not writable")
+		LEFT+=("$3 – $WHY")
 		return 0
 	fi
 	_CARRY_QUEUE "$1" "$2"
 	{ [ "$1" = "$2" ] || (( ${+FB_TIP[$1]} )); } && NOT_BROUGHT[$2]=${HOOK_BASE:-${FB_TIP[$1]:-$OLD}}
-	UNWRITTEN+=("$3")
+	UNWRITTEN+=("$3 ($WHY)")
 }
 
 # Brings <checkout> from <old> to <new> – the one implementation behind both the sync a run makes of
@@ -7078,7 +7079,7 @@ _SYNC_CHECKOUT () {
 				if [ "$OURS" = "${O#* }" ] && [ "$REPLY" = "${O% *}" ]; then
 					_CARRY_TAKE "$CO" "$P" "" "$OURS"
 					case $? in
-						(1) LEFT+=("$ITEM – changed while $WHILE"); continue ;;
+						(1) _SYNC_UNWRITTEN "$P" "$P" "$ITEM" "changed while $WHILE"; continue ;;
 						(2) _SYNC_UNWRITTEN "$P" "$P" "$ITEM"; continue ;;
 					esac
 					if [ "$HOW" = carry ]; then ITEM+=" (outside your sparse checkout, its entry alone)" L=BROUGHT; else ITEM=$P L=CLEAN; fi
@@ -7116,7 +7117,7 @@ _SYNC_CHECKOUT () {
 				# attributes
 				_CARRY_TAKE "$CO" "$P" "" "$HASHED"
 				case $? in
-					(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
+					(1) _SYNC_UNWRITTEN "$P" "$P" "$NP" "changed while $WHILE"; continue ;;
 					(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 				esac
 				if [ "$HOW" = carry ]; then ITEM="$NP (removed)" L=BROUGHT; else ITEM=$P L=CLEAN; fi
@@ -7186,7 +7187,7 @@ _SYNC_CHECKOUT () {
 				if [ "${HE% *}" != 160000 ]; then
 					_CARRY_TAKE "$CO" "$P" "$HE" ""
 					case $? in
-						(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
+						(1) _SYNC_UNWRITTEN "$P" "$P" "$NP" "changed while $WHILE"; continue ;;
 						(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 					esac
 				fi
@@ -7268,7 +7269,7 @@ _SYNC_CHECKOUT () {
 			fi
 			_CARRY_TAKE "$CO" "$P" "${HE:+$REPLY ${HE#* }}" "$OURS"
 			case $? in
-				(1) LEFT+=("$NP – changed while $WHILE"); continue ;;
+				(1) _SYNC_UNWRITTEN "$P" "$P" "$NP" "changed while $WHILE"; continue ;;
 				(2) _SYNC_UNWRITTEN "$P" "$P" "$NP"; continue ;;
 			esac
 			if [ "$HOW" = carry ]; then ITEM=$NP L=BROUGHT; else ITEM=$P L=CLEAN; fi
@@ -7364,7 +7365,7 @@ _SYNC_CHECKOUT () {
 				fi
 				if [ "$(_WORKTREE_HASH "$CO" "$SRC")" != "$OURS" ] || ! _CARRY_DEST_FREE "$CO" "$NEW" "$P" "$SRC"; then
 					rm -f "$TMPF"
-					LEFT+=("$ITEM – changed while $WHILE")
+					_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM" "changed while $WHILE"
 					continue
 				fi
 				if ! _MOVE_ONTO "$TMPF" "$CO/$P"; then
@@ -7485,7 +7486,7 @@ _SYNC_CHECKOUT () {
 				if [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
 					_CARRY_TAKE "$CO" "$P" "$N" ""
 					case $? in
-						(1) LEFT+=("$ITEM – changed while $WHILE"); continue ;;
+						(1) _SYNC_UNWRITTEN "$SRC" "$P" "$ITEM" "changed while $WHILE"; continue ;;
 						(2) _SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"; continue ;;
 					esac
 				fi
@@ -7559,7 +7560,7 @@ _SYNC_CHECKOUT () {
 		[ -n "$RO" ] && chmod u-w "$TMPF" 2>/dev/null
 		if [ "$(_WORKTREE_HASH "$CO" "$SRC")" != "$OURS" ] || { [ "$SRC" != "$P" ] && ! _CARRY_DEST_FREE "$CO" "$NEW" "$P" "$SRC"; }; then
 			rm -f "$TMPF"
-			LEFT+=("$L – changed while $WHILE")
+			_SYNC_UNWRITTEN "$SRC" "$P" "$L" "changed while $WHILE"
 			continue
 		fi
 		if ! _MOVE_ONTO "$TMPF" "$CO/$P"; then
@@ -7825,7 +7826,7 @@ _SYNC_CHECKOUT () {
 	(( ${#LOCKED} )) && PRINT_TEXT "Not brought along – git refused%s, the index still on the $FORMER content: %s" 33 "${ERR:+ ($ERR)}" "$(_SOME_PATHS "${LOCKED[@]}")"
 	# Files kept as they are, their entries alone left behind – committed as staged, they take it back
 	(( ${#IDX_LOCKED} )) && PRINT_TEXT "Index entries not re-synced, the index was locked – they still hold the $FORMER content: %s" 33 "$(_SOME_PATHS "${IDX_LOCKED[@]}")"
-	(( ${#UNWRITTEN} )) && PRINT_TEXT "Not brought along – not writable, left as they were, as changes to what landed: %s" 33 "$(_ALL_PATHS "${UNWRITTEN[@]}")"
+	(( ${#UNWRITTEN} )) && PRINT_TEXT "Not brought along – left as they were, as changes to what landed: %s" 33 "$(_ALL_PATHS "${UNWRITTEN[@]}")"
 	(( ${#STALE} + ${#LOCKED} + ${#IDX_LOCKED} + ${#UNWRITTEN} )) && _CARRY_TODO "$CO" "$OLD" "Bring those along once that is cleared: %s"
 	_INDEX_FLAGS_BACK "$CO" ""
 	(( ${#GONE_EDITED} )) && PRINT_TEXT "Removed by the $NOUN – your edits to them stay, untracked: %s" 33 "$(_ALL_PATHS "${GONE_EDITED[@]}")"
