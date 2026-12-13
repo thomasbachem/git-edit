@@ -1452,12 +1452,15 @@ _ADOPT_CHECKOUT_CONFIG () {
 	local -i I N=0
 	local -a CL WL
 	local -A CO_LAST WT_LAST
-	# Scope and entry in turn, an entry a key and its value a newline apart – the worktree's own
-	# scope differs by design, sparse settings say, and an entry with no value has no form to pin
+	# Scope and entry in turn, an entry a key and its value a newline apart – of the worktree's own
+	# scope, what places its files differs by design, and an entry with no value has no form to pin
 	CL=("${(@0)$(git -C "$CO" config -l -z --show-scope 2>/dev/null)}")
 	WL=("${(@0)$(git -C "$WT" config -l -z --show-scope 2>/dev/null)}")
 	for (( I = 1; I + 1 <= ${#CL}; I += 2 )); do
-		[ "${CL[I]}" != worktree ] && [[ "${CL[I + 1]}" == *$'\n'* ]] && CO_LAST[${CL[I + 1]%%$'\n'*}]=${CL[I + 1]#*$'\n'}
+		[[ "${CL[I + 1]}" == *$'\n'* ]] || continue
+		K=${CL[I + 1]%%$'\n'*}
+		[ "${CL[I]}" = worktree ] && [[ "$K" == (core.(bare|worktree|sparsecheckout|sparsecheckoutcone)|index.sparse) ]] && continue
+		CO_LAST[$K]=${CL[I + 1]#*$'\n'}
 	done
 	for (( I = 1; I + 1 <= ${#WL}; I += 2 )); do
 		[[ "${WL[I + 1]}" == *$'\n'* ]] && WT_LAST[${WL[I + 1]%%$'\n'*}]=${WL[I + 1]#*$'\n'}
