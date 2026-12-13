@@ -29384,6 +29384,13 @@ if [ ${#OPT_TEXT} -gt 0 ]; then
 	if [ "$TEXT_VALUE" = "-" ]; then
 		TEXT_VALUE=$(cat)
 		_READ_STDIN=1
+		# A NUL byte git refuses, where an argument carrying the message would end at it unseen
+		# – from a UTF-16 file or a `-z` dump, most often
+		if [[ $TEXT_VALUE == *$'\0'* ]]; then
+			PRINT_ERR "--text - read a NUL byte from stdin, which no commit message can hold – nothing was done"
+			ECHO_E "\e[0;31m  Text with NULs is most often UTF-16 (iconv -f UTF-16 -t UTF-8 converts it) or a -z dump – pass plain UTF-8 text.\e[0m" >&2
+			exit 1
+		fi
 	fi
 	# Keep the un-normalized text so a records batch can split on its own `--- `
 	# headers – the single-message stripspace below would still leave those

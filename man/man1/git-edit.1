@@ -1614,7 +1614,10 @@ or
 which requires it (skips the editor).
 .B \-\-text \-
 reads it from standard input, which a run losing the race can't read again,
-so it refuses rather than rerun \(em as does an input read from a pipe. With
+so it refuses rather than rerun \(em as does an input read from a pipe. A NUL
+byte read there refuses, as git refuses one in a message \(em UTF\-16 text or a
+.B \-z
+dump, most often. With
 .BR \-\-amend\-into
 it goes up front, not on
 .BR \-\-continue :
