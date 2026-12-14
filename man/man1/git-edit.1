@@ -2805,10 +2805,18 @@ Across the ref move itself it holds the checkout's index lock too, the index
 entries the move strands re\-synced in that same hold, so a peer's plain
 .B "git commit"
 at that moment fails on the lock rather than commit those entries as a staged
-revert of what landed. The lock is held for that alone, about a tenth of a
-second, never through the sync's merges and file writes, and not at all for a
-move leaving the tree as it was, a reword's say. Where another process holds
-it past the wait, about 5 s, the move lands all the same \(em no peer commits
+revert of what landed. The lock is held for that alone \(em the whole
+.BR "update\-ref" ,
+any
+.B reference\-transaction
+hook it runs included, a fraction of a second without one \(em never through
+the sync's merges and file writes, and not at all for a move leaving the tree
+as it was, a reword's say. A hook writing a held index meanwhile, a
+.B "git add"
+or
+.B "git stash"
+in a checkout of that branch, fails on the lock as a peer's commit does.
+Where another process holds it past the wait, about 5 s, the move lands all the same \(em no peer commits
 while that lock is held \(em its sync re\-syncing the entries once it is free,
 naming those it can't reach, as below. A branch checked out twice has each
 other checkout's index lock held across the move likewise, taken after its own
