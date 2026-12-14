@@ -3423,7 +3423,9 @@ file in the checkout's git dir, and a journaled move at the tip that the mark
 names as owed by a run that is gone is re\-synced once, in one line \(em as is
 one the mark doesn't name where it names the move before it on that branch
 and the run that died held the journal's lock. Where another's index lock keeps
-it from running, the re\-sync stays owed, the next run taking it on. A mark
+it from running, the re\-sync stays owed, the next run taking it on \(em a
+landing made meanwhile carries it in its own mark, so the first run to find
+the lock free re\-syncs it however many moves landed since. A mark
 naming another branch, a switch in that checkout, or none, proves nothing, so a
 revert staged by hand
 after a landing that finished is never touched, nor after a move by a

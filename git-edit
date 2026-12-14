@@ -884,7 +884,7 @@ _ON_TERMINATION () {
 			_RESYNC_MARK_DONE "${_MOVING_REF[1]}" "${_MOVING_REF[2]}" "${_MOVING_REF[3]}"
 		elif [ -n "$_MOVE_MARK" ]; then
 			_LOCK_MARK_SET
-			_RESYNC_MARK_PUT "$_MOVE_MARK" "${_MOVING_REF[1,3]} $_LOCK_MARK"
+			_RESYNC_MARK_OWED "$_MOVE_MARK" "${(@)_MOVING_REF[1,3]}"
 		fi
 		# The checkout its sync had yet to bring along, named with the carry that does it
 		if [ -z "$_SYNC_DONE" ]; then
@@ -3182,7 +3182,7 @@ _JOURNAL_WRITE () {
 	fi
 	# The re-sync the move owes marked as this run's in that same hold
 	# – a later run leaves it to this one while it lives, and takes it on once it is gone
-	[ -n "$3" ] && [ -n "$_MOVE_MARK" ] && [ -n "$_LOCK_MARK" ] && _RESYNC_MARK_PUT "$_MOVE_MARK" "$3 $_LOCK_MARK"
+	[ -n "$3" ] && [ -n "$_MOVE_MARK" ] && [ -n "$_LOCK_MARK" ] && _RESYNC_MARK_OWED "$_MOVE_MARK" ${=3}
 	_JOURNALED_MOVE=$3
 	_RELEASE_HELD_SIGNAL
 }
@@ -3275,11 +3275,44 @@ _RESYNC_MARK_PUT () {
 	fi
 }
 
+# Puts into `REPLY` mark <file> rewritten to name <line> first, carrying after it each move it names
+# as still owed on that ref – a mark naming the last move alone drops a re-sync an earlier one owes
+# – the one of <ref old new> dropped as re-synced, or named as owed by <holder> instead
+_RESYNC_MARK_LINES () {
+	# Args: <file> <line> [<ref> <old> <new> [<holder>]]
+	local L CUR=""
+	local -a N C
+	local -A SEEN
+	N=(${=2})
+	REPLY=$2
+	SEEN[${N[2]}:${N[3]}]=1
+	if [ -n "$5" ]; then
+		[ -n "$6" ] && REPLY+=$'\n'"$3 $4 $5 $6"
+		SEEN[$4:$5]=1
+	fi
+	[ -f "$1" ] && CUR=$(<"$1")
+	for L in "${(@f)CUR}"; do
+		C=(${=L})
+		(( ${#C} > 3 )) && [ "${C[1]}" = "${N[1]}" ] && (( ! ${+SEEN[${C[2]}:${C[3]}]} )) || continue
+		SEEN[${C[2]}:${C[3]}]=1
+		REPLY+=$'\n'$L
+	done
+}
+
+# Marks move <ref old new> in mark <file> as owed by this run, any move it carries kept
+_RESYNC_MARK_OWED () {
+	# Args: <file> <ref> <old> <new>
+	local REPLY
+	_RESYNC_MARK_LINES "$1" "$2 $3 $4 $_LOCK_MARK"
+	_RESYNC_MARK_PUT "$1" "$REPLY"
+}
+
 # Marks the move <ref old new> re-synced in its checkout, where the mark names no move
 # landed on top of it since – that one's run marks its own – `REPLY` left as it was
+# – one the mark carries past its first line dropped from it, that line kept
 _RESYNC_MARK_DONE () {
 	# Args: <ref> <old> <new> [<mark file>, the move's own by default]
-	local F=${4:-$_MOVE_MARK} CUR WAS=$REPLY
+	local F=${4:-$_MOVE_MARK} CUR LINE WAS=$REPLY
 	local -a C
 	if [ -z "$F" ]; then
 		_RESYNC_MARK_PATH "$1"
@@ -3289,8 +3322,16 @@ _RESYNC_MARK_DONE () {
 	[ -n "$F" ] || return 0
 	[ -f "$F" ] && CUR=$(<"$F")
 	C=(${=${CUR%%$'\n'*}})
-	[ "${C[1]}" = "$1" ] && [ "${C[2]}" = "$3" ] && [ "${C[3]}" != "$3" ] && return 0
-	_RESYNC_MARK_PUT "$F.$$" "$1 $2 $3"
+	if [[ $'\n'"${CUR#*$'\n'}" == *$'\n'"$1 $2 $3 "* && "$CUR" == *$'\n'* ]]; then
+		LINE=${CUR%%$'\n'*}
+	elif [ "${C[1]}" = "$1" ] && [ "${C[2]}" = "$3" ] && [ "${C[3]}" != "$3" ]; then
+		return 0
+	else
+		LINE="$1 $2 $3"
+	fi
+	_RESYNC_MARK_LINES "$F" "$LINE" "$1" "$2" "$3"
+	_RESYNC_MARK_PUT "$F.$$" "$REPLY"
+	REPLY=$WAS
 	if (( ${+builtins[zf_mv]} )); then
 		zf_mv -f "$F.$$" "$F" 2>/dev/null
 	else
@@ -3396,7 +3437,7 @@ _ADOPT_KILLED_MOVE () {
 	[ -n "$JOURNALED" ] || _JOURNAL_WRITE "$JF" "$WHEN $REF $OLD $NEW $LABEL${ACTOR:+$TAB$ACTOR}" ""
 	# The re-sync this run owes now, marked as its own before
 	# the lock goes, so no other run takes it on meanwhile
-	[ -n "$MARK" ] && _RESYNC_MARK_PUT "$MARK" "$REF $OLD $NEW $_LOCK_MARK"
+	[ -n "$MARK" ] && _RESYNC_MARK_OWED "$MARK" "$REF" "$OLD" "$NEW"
 	_JOURNAL_UNLOCK "$JF"
 	# Done only where no locked index kept an entry – else owed by this run, taken on once it is gone
 	_RESYNC_STRANDED_NOTE "$REF" "$OLD" "$NEW" && [ -n "$MARK" ] && _RESYNC_MARK_DONE "$REF" "$OLD" "$NEW" "$MARK"
@@ -3412,6 +3453,59 @@ _ADOPT_KILLED_MOVE () {
 	# Stopped before its re-sync, it never reached its checkout's sync either
 	_STOPPED_CARRY "$REF" "$OLD" "$NEW" "$LABEL"
 	[ -n "$REPLY" ] && PRINT_TEXT "Its checkout was not brought along – bring it along with: %s" 33 "$REPLY"
+	return 0
+}
+
+# Re-syncs once each move the mark carries past its first line as owed by a run that is gone, as
+# `_ADOPT_KILLED_MOVE` does the newest – under the journal's lock never waited for, owed still where
+# a lock kept any – its checkout's sync left to the landing since, which brought along all it missed
+_ADOPT_CARRIED_RESYNCS () {
+	local REF JF MARK CUR L M LINE LABEL ACTOR TAB=$'\t'
+	local -a C OWED LS
+	local -A WHOLE_IDX
+	[ -z "$_JOURNAL_HELD" ] || return 0
+	_FACT REF symbolic-ref -q HEAD 2>/dev/null && JF=$(_JOURNAL_FILE_PATH) || return 0
+	MARK=$(git rev-parse --path-format=absolute --git-path git-edit-resynced 2>/dev/null)
+	[ -n "$MARK" ] && [ -f "$MARK" ] && CUR=$(<"$MARK") && [[ "$CUR" == *$'\n'* ]] || return 0
+	# Read without the lock first, as nearly always none is owed
+	LS=("${(@f)CUR}")
+	for L in "${(@)LS[2,-1]}"; do
+		C=(${=L})
+		(( ${#C} > 3 )) && [ "${C[1]}" = "$REF" ] && _HOLDER_GONE "${L#* * * }" && break
+		C=()
+	done
+	(( ${#C} )) || return 0
+	_LOCK_MARK_SET
+	_JOURNAL_HELD=$JF
+	if ! ( setopt noclobber; print -r -- "$_LOCK_MARK" > "$JF.lock" ) 2>/dev/null; then
+		if ! _LOCK_BREAK "$JF.lock" || ! ( setopt noclobber; print -r -- "$_LOCK_MARK" > "$JF.lock" ) 2>/dev/null; then
+			_JOURNAL_HELD=""
+			return 0
+		fi
+	fi
+	# Read again under the lock, each marked as this run's before it goes
+	CUR=$(<"$MARK")
+	LS=("${(@f)CUR}")
+	for L in "${(@)LS[2,-1]}"; do
+		C=(${=L})
+		(( ${#C} > 3 )) && [ "${C[1]}" = "$REF" ] && _HOLDER_GONE "${L#* * * }" || continue
+		M="${C[1]} ${C[2]} ${C[3]}"
+		OWED+=("$M")
+		_RESYNC_MARK_LINES "$MARK" "${CUR%%$'\n'*}" ${=M} "$_LOCK_MARK"
+		_RESYNC_MARK_PUT "$MARK" "$REPLY"
+	done
+	_JOURNAL_UNLOCK "$JF"
+	for M in "${OWED[@]}"; do
+		C=(${=M})
+		_RESYNC_STRANDED_NOTE ${=M} && _RESYNC_MARK_DONE ${=M} "$MARK"
+		[ -n "$REPLY" ] || continue
+		# Its label and caller as the journal names them
+		LINE=$(LC_ALL=C awk -v r="${C[1]}" -v o="${C[2]}" -v n="${C[3]}" '$2 == r && $3 == o && $4 == n { l = $0 } END { print l }' "$JF" 2>/dev/null)
+		LABEL=${${LINE#* * * * }%%$TAB*} ACTOR=""
+		[[ "$LINE" == *$TAB* ]] && ACTOR=${LINE#*$TAB}
+		PRINT_TEXT "A run moved %s but was stopped before re-syncing the index: %s (%s → %s)%s" 33 \
+			"${C[1]#refs/heads/}" "${LABEL:-a move}${ACTOR:+ by $ACTOR}" "${C[2]:0:7}" "${C[3]:0:7}" "$REPLY"
+	done
 	return 0
 }
 
@@ -30351,8 +30445,9 @@ if [ ${#OPT_CONTINUE} -gt 0 ] || [ ${#OPT_ABORT} -gt 0 ]; then
 		exit 1
 	fi
 fi
-# A move a killed run made but never journaled, recorded before anything reads the journal
-[ ${#OPT_SELFTEST} -gt 0 ] || _ADOPT_KILLED_MOVE
+# A move a killed run made but never journaled, recorded before
+# anything reads the journal, and each re-sync a killed run still owes
+[ ${#OPT_SELFTEST} -gt 0 ] || { _ADOPT_KILLED_MOVE; _ADOPT_CARRIED_RESYNCS; }
 if [ ${#OPT_CONTINUE} -gt 0 ]; then
 	_LOAD_STATE
 	_ADOPT_PAUSE_ACTOR "${${OPT_SKIP:+skip}:-continue}"
