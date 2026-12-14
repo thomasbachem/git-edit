@@ -1764,6 +1764,8 @@ brought in, or those of a pushed branch a land brought.
 Where a ref's reflog can't tell \(em it keeps no entry from before the run,
 the ref gained them within the run's own second, or an entry holds a commit
 dated after it \(em they count as pushed since.
+A shallow clone reads them alike, bar a commit only its boundary hides a ref
+holding, which counts as one that may already be pushed.
 In a shallow clone the guard reads past the boundary, which git's own walk
 stops at: a commit the boundary a remote\-tracking ref holds names as its
 parent, or one below that parent, counts as pushed, and where that parent is

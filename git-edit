@@ -2370,13 +2370,14 @@ _PUSHED_HELD () {
 # • `pushed` – a shallow clone's boundary hides what a ref held, so held at all counts
 _PUSHED_SINCE () {
 	# Args: <old-tip> <new-tip> <epoch seconds>
-	local P R B OUT
+	local P R B OUT H
 	local -a OLDEST REFS AT
 	P=$(_PUSHED_LEAVING "$1" "$2")
 	[ -n "$P" ] || return 0
 	_SHALLOW_LOAD
 	# Every ref holding a leaving commit holds one of the oldest, none of whose parents leave
-	if (( ! ${#_SHALLOW} )) && [[ "$3" == <-> ]]; then
+	# – in a shallow clone those git's own view shows holding one, the rest asked of below
+	if [[ "$3" == <-> ]]; then
 		OLDEST=(${(f)"$(git rev-list --parents "$1" "^$2" 2>/dev/null | LC_ALL=C awk '{ c[NR] = $0; s[$1] = 1 }
 			END { for (i = 1; i <= NR; i++) { n = split(c[i], f, " "); m = 1; for (j = 2; j <= n; j++) if (f[j] in s) m = 0; if (m) print f[1] } }')"})
 		(( ${#OLDEST} )) && REFS=(${(f)"$(git for-each-ref --format='%(if)%(symref)%(then)%(else)%(refname)%(end)' \
@@ -2424,6 +2425,12 @@ _PUSHED_SINCE () {
 			print -r -- "$B ${R#refs/remotes/} since"
 		fi
 		return 0
+	done
+	# One only a shallow clone's boundary hides a ref holding counts as held at all
+	# – no reflog tells what lay past that boundary
+	(( ${#_SHALLOW} )) || return 0
+	for B in ${(f)"$(git rev-list --reverse "$1" "^$2" --not --remotes 2>/dev/null)"}; do
+		H=$(_SHALLOW_HOLDER "$B") && { print -r -- "$B ${H%% *} pushed"; return 0; }
 	done
 	return 0
 }
