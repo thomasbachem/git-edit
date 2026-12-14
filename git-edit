@@ -12895,9 +12895,10 @@ GIT_EXEC () {
 		[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && PUSHED_FLAG=" --allow-pushed"
 		PRINT_TEXT "Dry run – built %s on %s, neither verified nor applied." 33 "${NEW_HEAD:0:12}" "${ORIG_HEAD:0:12}"
 		[ -n "$MB" ] && PRINT_TEXT "Compare: %s" 33 "git range-diff ${MB:0:12}..${ORIG_HEAD:0:12} ${MB:0:12}..${NEW_HEAD:0:12}"
-		PRINT_TEXT "Land it: %s" 32 "git edit --exec --base=${ORIG_HEAD:0:12}$PUSHED_FLAG -- git reset -q --hard $NEW_HEAD"
 		# A landing so places nothing, so the cut `--at` named would stay below what it built
-		(( ${#_JOIN_TAGS} )) && PRINT_TEXT "That leaves %s below what this run placed – run it again without --dry-run for --at to take it in" 33 "${_AT_TAG#refs/tags/}"
+		# – said above it, the landing staying the last line before the trailer
+		(( ${#_JOIN_TAGS} )) && PRINT_TEXT "The landing below leaves %s under what this run placed – run it again without --dry-run for --at to take it in" 33 "${_AT_TAG#refs/tags/}"
+		PRINT_TEXT "Land it: %s" 32 "git edit --exec --base=${ORIG_HEAD:0:12}$PUSHED_FLAG -- git reset -q --hard $NEW_HEAD"
 		EXEC_DRY_BUILT=$NEW_HEAD
 		return 0
 	fi

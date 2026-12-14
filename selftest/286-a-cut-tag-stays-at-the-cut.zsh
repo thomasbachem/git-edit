@@ -141,7 +141,7 @@ _ST_EQ "a tag no value names stays" "$(git rev-parse v1)" "$(_CT_ID B)"
 # `--exec` and `--move` take `--at` as `--commit` does
 _CT_REPO ct-exec B A B H
 _ST_RUN --exec --dry-run --at=cut-1 -- sh -c 'echo E > E.txt && git add E.txt && git commit -qm E'
-_ST_OUT_HAS "a dry run's landing named as leaving the cut below" "^That leaves cut-1 below what this run placed – run it again without --dry-run for --at to take it in\$"
+_ST_OUT_HAS "a dry run's landing named as leaving the cut below" "^The landing below leaves cut-1 under what this run placed – run it again without --dry-run for --at to take it in\$"
 _ST_RUN --exec --at=cut-1 -- sh -c 'echo E > E.txt && git add E.txt && git commit -qm E'
 _ST_EQ "an --exec's commit --at the cut lands as its last" "$RC:$(_CT_LINE)" "0:A B E* H"
 _CT_REPO ct-move B A B H X

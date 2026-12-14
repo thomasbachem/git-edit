@@ -1597,7 +1597,12 @@ to compare the two, and left addressable by SHA with nothing verified or
 applied. The last line before the trailer is its landing, pinned to that tip
 and refusing if the branch moved since:
 .BR "git edit \-\-exec \-\-base=<tip>[ \-\-allow\-pushed] \-\- git reset \-q \-\-hard <sha>" ,
-the flag as the dry run had it. Inspect a scripted rewrite this way
+the flag as the dry run had it. With
+.BR \-\-at ,
+a line above it says that landing leaves the cut below what it places, as
+only a run without
+.B \-\-dry\-run
+moves the tag. Inspect a scripted rewrite this way
 rather than by running the script outside
 .BR \-\-exec ,
 where the closing
