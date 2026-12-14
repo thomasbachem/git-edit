@@ -7307,16 +7307,25 @@ _SYNC_CHECKOUT () {
 			continue
 		fi
 		# A directory of the caller's where a file lands holds what no write may take – a submodule's
-		# worktree is a repository of its own – a sync's entry still as before taking what landed
+		# worktree is a repository of its own – an entry still as before taking what landed where the
+		# tip has that still, a sync's then named as edits kept, any other staging named, left as it is
 		if [ -d "$CO/$P" ] && [ ! -L "$CO/$P" ] && [[ "${O% *} ${N% *}" != *160000* ]] && { [ -n "$N" ] || [ "$HOW" = carry ]; }; then
 			[ -n "$N" ] || continue
 			if [ -z "$O" ]; then WHY="your directory stands where the $NOUN put a file"; else WHY="a directory of yours where a file was"; fi
-			if [ "$HOW" = sync ] && [ "$I" = "$O" ] && [ -n "$O" ]; then
+			if [ "$HOW" = sync ] && [ -n "$O" ] && [ "$I" = "$O" ]; then
 				_SYNC_QUEUE "$P" "$N" KEPT_EDITS "$NP ($WHY)"
-			elif [ "$I" = "$O" ] && [ -z "$O" ]; then
+			elif [ "$HOW" = sync ] && [ -n "$O" ] && [ "$I" = "$N" ]; then
+				KEPT_EDITS+=("$NP ($WHY)")
+			elif [ "$I" = "$O" ] && [ "$HE" = "$N" ]; then
 				_SYNC_NOTE_Q "$P" "$N" LEFT "$NP – $WHY"
-			else
+			elif [ "$I" = "$O" ]; then
+				LEFT+=("$NP – $WHY, changed again since the $NOUN")
+			elif [ "$I" = "$N" ]; then
 				LEFT+=("$NP – $WHY")
+			elif [ -z "$I" ]; then
+				LEFT+=("$NP – $WHY, its removal staged")
+			else
+				LEFT+=("$NP – $WHY, staged as neither side has it")
 			fi
 			continue
 		fi

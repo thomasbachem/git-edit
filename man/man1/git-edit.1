@@ -2684,7 +2684,9 @@ that conflicts writes nothing, named with its merge.
 An untracked or ignored file standing where a file lands stays, the index
 taking what landed, so it shows as a change to that. A directory there, or a
 symlink or a file of the caller's where a directory goes, stays too, named,
-with no restore offered.
+with no restore offered. The index entry at such a directory takes what landed
+where still as before \(em a carry's only where the tip still has that \(em and
+any other staging there, its removal say, stays, named for what it holds.
 .PP
 A file the run took whole or added intent\-to\-add has its staging
 superseded, as
