@@ -3,8 +3,8 @@
 # • By SHA or by the branch's name – a drop, a reword, a fold and an anchor alike
 # • A tag or a remote branch holding it, the branch gone, refuses the same
 # • One no ref holds is an orphan and resolves as before
-# • One the branch held before a rewrite resolves, another branch holding it all the same – and
-#   refuses once the branch's reflog no longer tells
+# • One the branch held before a rewrite resolves, another branch holding it all the same – by the
+#   journal once its reflog is gone, refusing once neither tells
 _ST_SCENARIO "\e[1;96m[355] a commit another branch holds is no stale SHA\e[0m"
 local SL_HOT SL_COPY SL_HEAD SL_W
 
@@ -58,8 +58,12 @@ _ST_RUN -M --text "SM wide reworded" "$SL_W"
 _ST_EQ "one the branch held before a rewrite resolves, another branch holding it" "$RC:$(git log -1 --format=%s main):$(git rev-parse keep)" "0:SM wide reworded:${SL_W}"
 _ST_OUT_HAS "as its current identity" 'current identity'
 git reflog expire --expire=now --all
-SL_HEAD=$(git rev-parse HEAD)
 _ST_RUN -M --text "SM again" "$SL_W"
-_ST_EQ "and with the branch's reflog gone it refuses rather than guess" "$RC:$(git rev-parse HEAD)" "1:${SL_HEAD}"
-_ST_OUT_HAS "naming the copy" "is on keep, never in main's history by its reflog – no rewrite orphaned it, and $(git rev-parse --short=12 HEAD) here is a copy of it (identical diff)$"
+_ST_EQ "with the branch's reflog gone, the journal of that rewrite still places it" "$RC:$(git log -1 --format=%s main)" "0:SM again"
+git reflog expire --expire=now --all
+rm -f "$(git rev-parse --git-common-dir)/git-edit-journal"
+SL_HEAD=$(git rev-parse HEAD)
+_ST_RUN -M --text "SM third" "$SL_W"
+_ST_EQ "and with neither telling it refuses rather than guess" "$RC:$(git rev-parse HEAD)" "1:${SL_HEAD}"
+_ST_OUT_HAS "naming the copy" "is on keep, and neither main's reflog, empty, nor the journal of its moves tells whether a rewrite here orphaned it – $(git rev-parse --short=12 HEAD) here is a copy of it (identical diff)$"
 cd "$TMP/repo"
