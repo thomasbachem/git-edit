@@ -3653,8 +3653,9 @@ Where the temporary worktrees and files go, zsh's here\-documents included
 .B TMPPREFIX
 the caller exports reaches only the commands run on its behalf, an
 .B \-\-exec
-command, a verify check or an editor. One that takes no file stops every mode
-needing one, while
+command, a verify check or an editor. One that takes no file \(em missing, not
+a directory or not writable \(em refuses every run before it starts, nothing
+done, while
 .BR \-\-version ,
 .B \-\-status
 and

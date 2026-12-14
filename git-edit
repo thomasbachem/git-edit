@@ -1611,6 +1611,17 @@ _REFUSE_UNWRITTEN () {
 	exit 1
 }
 
+# Refuses a run where `TMPDIR` takes no file, before it starts – a temp path its modes make
+# goes unchecked where made, and an empty one read nothing or wrote nowhere, the run still
+# ending `ok`, a checkout left unsynced or a hook unrun
+_REQUIRE_TMPDIR () {
+	local T=${TMPDIR:-/tmp}
+	[[ -d "$T" && -w "$T" && -x "$T" ]] && return 0
+	PRINT_ERR "No temp file can be made in $T – nothing was done"
+	ECHO_E "\e[0;31m  Point TMPDIR at a writable directory and run it again – --status and --abort answer without one.\e[0m" >&2
+	exit 1
+}
+
 # Prints <path> as `sh` reads one word, for a `GIT_EDITOR` or `GIT_SEQUENCE_EDITOR` stand-in
 # – git runs a value holding a space or another shell character through `sh -c`, so
 # a `TMPDIR` with one would split it or run what it holds – bare where nothing needs quoting
@@ -29862,6 +29873,7 @@ done
 # Past the usage and version answers, which an outdated git should still get
 _REQUIRE_GIT_VERSION
 _REQUIRE_PLAIN_GIT_ENV
+[ ${#OPT_STATUS} -gt 0 ] || [ ${#OPT_ABORT} -gt 0 ] || _REQUIRE_TMPDIR
 # The suite makes repositories of its own – and remakes them between asks, so it keeps no answers
 if [ ${#OPT_SELFTEST} -gt 0 ]; then
 	_FACTS_OFF=1
