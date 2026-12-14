@@ -816,8 +816,9 @@ names the commit the branch's own work starts above, a SHA below its tip:
 the replay takes what follows it, and the commits up to it stay out, those
 \fIupstream\fR holds in no form by patch id listed.
 Each commit a replant takes off the branch is guarded as pushed, those below
-\fIsha\fR that \fIupstream\fR lacks too, as is a branch with none of its own
-moved onto an \fIupstream\fR that rewrote what it held.
+\fIsha\fR that \fIupstream\fR lacks too \(em bar those \fIupstream\fR's reflog
+held, which its own rewrite took off, unless a remote\-tracking ref holds the
+branch where it stands.
 .IP
 Before replaying it reports what \fIupstream\fR gained and which of the
 branch's commits it already carries by patch id \(em dropped by the replay

@@ -3049,11 +3049,14 @@ _MOVE_REF () {
 	fi
 	# A resume by every commit leaving the branch, as one set can have several oldest around a merge
 	if [ ${#OPT_CONTINUE} -gt 0 ] && [ ${#OPT_ALLOW_PUSHED} -eq 0 ] && [ "$STATE_ALLOW_PUSHED" != 1 ]; then
-		local LEAVING=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}") ON WHEN="pushed while this paused" SINCE
+		# A replant passing over what its upstream's own rewrite left, as its start did
+		local -a UP
+		[ "$STATE_OPERATION" = onto ] && _ONTO_REWRITTEN "${W[-1]}" "$STATE_UPSTREAM" && UP=("${reply[@]}")
+		local LEAVING=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}" "${UP[@]}") ON WHEN="pushed while this paused" SINCE
 		# One pushed already as it paused is no push while it waited – any other leaving commit
 		# pushed since is named first, a pause an older build took naming none
 		if [ -n "$LEAVING" ] && [ -n "$STATE_PUSHED_HELD_SET" ]; then
-			SINCE=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}" ${=STATE_PUSHED_HELD})
+			SINCE=$(_PUSHED_LEAVING "${W[-1]}" "${W[-2]}" ${=STATE_PUSHED_HELD} "${UP[@]}")
 			if [ -n "$SINCE" ]; then LEAVING=$SINCE; else WHEN="pushed already as this paused"; fi
 		fi
 		[ -n "$LEAVING" ] && ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
@@ -21129,18 +21132,11 @@ _ONTO_FORK_POINT () {
 		_ONTO_FORK=$(git rev-parse "$UPSTREAM^{commit}")
 		return 0
 	fi
-	local -a LOG HELD
-	local -A WIN LABEL
-	local -i I
-	LOG=(${(f)"$(git log -g --format='%H %gs' "$UPSTREAM" -- 2>/dev/null)"})
-	_UNDO_LAND_WINDOWS
-	if (( ${#WIN} )); then
+	local -a HELD
+	_ONTO_UPSTREAM_HELD "$UPSTREAM"
+	if (( REPLY )); then
 		# `--fork-point` over the values no `--undo` took back
-		# – a land's commits it took back are the branch's own, never orphaned by a rewrite
-		for (( I = 1; I <= ${#LOG}; I++ )); do
-			(( ${+WIN[$I]} )) || [[ "${LOG[I]%% *}" != *[^0]* ]] || HELD+=("${LOG[I]%% *}")
-		done
-		HELD=("${(@u)HELD}")
+		HELD=("${reply[@]}")
 		_ONTO_FORK=$(git merge-base --all "$BRANCH_TIP" "${HELD[@]}" 2>/dev/null)
 		# One base, a value it held, as `--fork-point` answers – else the merge base below
 		[[ "$_ONTO_FORK" != *$'\n'* ]] && (( ${HELD[(Ie)$_ONTO_FORK]} )) || _ONTO_FORK=""
@@ -21153,18 +21149,54 @@ _ONTO_FORK_POINT () {
 	fi
 }
 
-# Refuses a replant taking a pushed commit off the branch, one below the fork it starts above too
-# – which a `--base` over commits the upstream lacks leaves out, as does the upstream's own rewrite
+# Sets `reply` to the values <upstream>'s reflog holds that no `--undo` took back, as a land's
+# commits are the branch's own, never orphaned by a rewrite – `REPLY` to 1 where an undo took
+# any back, 0 where `--fork-point` reads the same
+_ONTO_UPSTREAM_HELD () {
+	# Args: <upstream as named>
+	local -a LOG
+	local -A WIN LABEL
+	local -i I
+	reply=()
+	LOG=(${(f)"$(git log -g --format='%H %gs' "$1" -- 2>/dev/null)"})
+	_UNDO_LAND_WINDOWS
+	for (( I = 1; I <= ${#LOG}; I++ )); do
+		(( ${+WIN[$I]} )) || [[ "${LOG[I]%% *}" != *[^0]* ]] || reply+=("${LOG[I]%% *}")
+	done
+	# And the value its oldest entry replaced – a clone writes a remote-tracking ref unlogged,
+	# so a first fetch's entry alone holds what it held – none where that entry created the ref
+	(( ${#LOG} )) && reply+=(${(f)"$(git rev-parse -q --verify "$1@{${#LOG}}" 2>/dev/null)"})
+	reply=("${(@u)reply}")
+	REPLY=$(( ${#WIN} > 0 ))
+}
+
+# Sets `reply` to the values whose history a replant of an unpushed <old tip> onto <upstream>
+# passes over in `_PUSHED_LEAVING` – the upstream's own rewrite took those commits off
+# – none where a remote-tracking ref holds the tip, a branch pushed where it stands
+_ONTO_REWRITTEN () {
+	# Args: <old tip> <upstream as named>
+	reply=()
+	[ -n "$2" ] && ! _IS_PUSHED "$1" || return 0
+	_ONTO_UPSTREAM_HELD "$2"
+}
+
+# Refuses a replant taking a pushed commit off the branch, one below its fork too – which a
+# `--base` over commits the upstream lacks leaves out, the upstream's own rewrite only once pushed
 _GUARD_ONTO_LEAVING () {
 	# Args: <old tip> <upstream> <fork>
 	[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && return 0
 	local C ON
-	C=$(_PUSHED_LEAVING "$1" "$2")
+	_ONTO_REWRITTEN "$1" "$ONTO_UPSTREAM"
+	C=$(_PUSHED_LEAVING "$1" "$2" "${reply[@]}")
 	[ -n "$C" ] || return 0
 	ON=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 	local WHY="is already pushed (on: ${ON:-a remote-tracking ref})" BELOW="" DOUBT=""
 	_PUSHED_DOUBT "$C" && DOUBT=1 WHY="may already be pushed$REPLY"
-	_IS_ANCESTOR "$C" "$3" && BELOW=" – it lies below ${3:0:7}, the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	if [ "$C" = "$3" ]; then
+		BELOW=" – it is the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	elif _IS_ANCESTOR "$C" "$3"; then
+		BELOW=" – it lies below ${3:0:7}, the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	fi
 	PRINT_ERR "Commit ${C:0:7} $WHY$BELOW"
 	if [ -n "$DOUBT" ]; then
 		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
