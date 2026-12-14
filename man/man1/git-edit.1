@@ -423,7 +423,8 @@ lists them. With none of its own the run ends
 one it can't take refuses the run as above, naming the
 .B \-s=auto
 taking the rest alone, and for one whose target is pushed, the reword that
-keeps it a commit of its own.
+keeps it a commit of its own. Pending fixups git can't read \(em an object
+missing from the repository \(em refuse the run rather than read as none.
 .TP
 .B \-S, \-\-resquash
 Strict squash: plumbing only; errors instead of falling back to a rebase.
@@ -2464,7 +2465,7 @@ It lists the branch's pending fixups too \(em unpushed \fBfixup!\fR,
 a bare
 .B \-s=auto
 reads it: the caller's own, another label's, an unlabeled run's, or one made
-outside git\-edit.
+outside git\-edit \(em or, where git can't read them, says so.
 It names a checkout left behind as well \(em one whose last sync stopped
 below the tip on another tree, landings since on record, or files a run's
 sync left unbrought that still lack what landed \(em with the

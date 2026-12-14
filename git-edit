@@ -10755,12 +10755,18 @@ _SQUASH_GROUP_OF () {
 
 # Puts into `reply` a line per commit `git log <arg>...` lists, "<head>\t<key>" – <head> as <format>
 # spells it, the key "<author date> <author>\t<subject>\t<paths it changes>", which a replay keeps
-# and whose paths tell apart two sessions' fixups of one target landing in one second
+# and whose paths tell apart two sessions' fixups of one target landing in one second – failing
+# as `git log` does, its reason in `REPLY`, never read as no commits
 _KEYED_LOG () {
 	# Args: <format> <git log arg>...
-	local R H
-	reply=()
-	for R in "${(@ps:\0:)$(git log --format="%x00$1%x09%at %ae%x09%s" --name-only "${@:2}" 2>/dev/null)}"; do
+	local R H OUT
+	reply=() REPLY=""
+	if ! OUT=$(git log --format="%x00$1%x09%at %ae%x09%s" --name-only "${@:2}" 2>/dev/null); then
+		# Asked again for its stderr alone, kept apart from the log it spoils
+		REPLY=${${(f)"$(git log --format="%x00$1%x09%at %ae%x09%s" --name-only "${@:2}" 2>&1 >/dev/null)"}[1]}
+		return 1
+	fi
+	for R in "${(@ps:\0:)OUT}"; do
 		[ -n "$R" ] || continue
 		H=${R%%$'\n'*}
 		reply+=("$H"$'\t'"${(j: :)${(f)${R#"$H"}}}")
@@ -10774,6 +10780,8 @@ _KEYED_LOG () {
 #   leaves the run that brought it in
 # • That run is the first since the commit was made to bring its key onto <ref>, one bringing it
 #   back later counting not – a reword, fold or split giving it new subject or paths brings it anew
+# • A run whose old or new tip is gone brings none – a log failing otherwise fails it,
+#   `git log`'s reason in `REPLY`
 _PENDING_FIXUPS () {
 	# Args: <ref>
 	local L K JF BY OLD NEW
@@ -10782,7 +10790,7 @@ _PENDING_FIXUPS () {
 	local -i SINCE=0 LEFT
 	# Read as basic regexps whatever `grep.patternType` the caller set – `fixed` reads `^` as itself
 	MARKS=(--basic-regexp --grep='^fixup! ' --grep='^amend! ' --grep='^squash! ')
-	_KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes
+	_KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes || return 1
 	for L in "${reply[@]}"; do
 		K=${L#*$'\t'}
 		_MARKER_NAME "${${K#*$'\t'}%%$'\t'*}" || continue
@@ -10794,10 +10802,11 @@ _PENDING_FIXUPS () {
 	JF=$(_JOURNAL_FILE_PATH)
 	if [ -s "$JF" ]; then
 		JL=(${(f)"$(LC_ALL=C awk -v r="$1" -v s=$(( SINCE - 5 )) '$1 >= s + 0 && $2 == r' "$JF" 2>/dev/null)"})
-		for L in "${JL[@]}"; do F=(${=${L%%$'\t'*}}); NEWS+=("${F[4]}"); done
-		# Each new tip's parents and key in one pass – one atop the old tip brought in itself alone
+		for L in "${JL[@]}"; do F=(${=${L%%$'\t'*}}); NEWS+=("${F[4]}" "${F[3]}"); done
+		# Each tip's parents and key in one pass, a gone one left out
+		# – a new one atop the old tip brought in itself alone
 		if (( ${#NEWS} )); then
-			_KEYED_LOG '%H %P' --ignore-missing --no-walk=unsorted "${(@u)NEWS}"
+			_KEYED_LOG '%H %P' --ignore-missing --no-walk=unsorted "${(@u)NEWS}" || return 1
 			for L in "${reply[@]}"; do
 				K=${L%%$'\t'*}
 				PARENT_OF[${K%% *}]=${K#* } KEY_OF[${K%% *}]=${L#*$'\t'}
@@ -10812,9 +10821,9 @@ _PENDING_FIXUPS () {
 			CAME=() GONE=()
 			if (( ${+PARENT_OF[$NEW]} )) && [ "${PARENT_OF[$NEW]}" = "$OLD" ]; then
 				CAME=("${KEY_OF[$NEW]}")
-			else
+			elif (( ${+PARENT_OF[$NEW]} && ${+PARENT_OF[$OLD]} )); then
 				# What its new side holds and its old side lacks
-				_KEYED_LOG %m --left-right "${MARKS[@]}" "$OLD...$NEW"
+				_KEYED_LOG %m --left-right "${MARKS[@]}" "$OLD...$NEW" || return 1
 				for K in "${reply[@]}"; do
 					(( ${+WANT[${K#*$'\t'}]} )) || continue
 					if [ "${K%%$'\t'*}" = '<' ]; then GONE[${K#*$'\t'}]=1; else CAME+=("${K#*$'\t'}"); fi
@@ -10851,7 +10860,10 @@ _SQUASH_OWN_PLAN () {
 		ECHO_E "\e[0;31m  Make one where you are first: git switch -c <name>\e[0m" >&2
 		exit 1
 	fi
-	_PENDING_FIXUPS "$REF"
+	if ! _PENDING_FIXUPS "$REF"; then
+		PRINT_ERR "Could not read the pending fixups on ${REF#refs/heads/}${REPLY:+: $REPLY} – nothing was squashed"
+		exit 1
+	fi
 	for (( I = 1; I < ${#reply}; I += 2 )); do
 		if _FIXUP_OWN "${reply[I+1]}"; then OWN+=("${reply[I]}"); else OTHERS+=1; fi
 	done
@@ -10919,7 +10931,10 @@ _STATUS_PENDING_FIXUPS () {
 	local -i I N OWN=0
 	local -a SUBJ SHAS
 	_FACT REF symbolic-ref -q HEAD 2>/dev/null && [ -n "$REF" ] || return 0
-	_PENDING_FIXUPS "$REF"
+	if ! _PENDING_FIXUPS "$REF"; then
+		PRINT_TEXT "Pending fixups on %s: could not be read%s" 31 "${REF#refs/heads/}" "${REPLY:+ – $REPLY}"
+		return 0
+	fi
 	N=$(( ${#reply} / 2 ))
 	(( N )) || return 0
 	for (( I = 2; I <= ${#reply}; I += 2 )); do _FIXUP_OWN "${reply[I]}" && OWN+=1; done
