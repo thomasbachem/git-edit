@@ -1,10 +1,10 @@
 #!/bin/zsh
 
-# `git edit` – Edit, reword, drop, squash, reorder, split or fold past commits
+# `git edit` – Fast, efficient and safe Git history rewrites for AI agents
 #
 # Usage: `git edit -h` prints the full flag reference, `man git-edit` the details.
 #
-# A convenience wrapper around `git rebase --interactive` and plumbing,
+# Built on `git rebase --interactive` and plumbing,
 # hardened for AI coding agents and parallel sessions: every ref move is an
 # atomic compare-and-swap, the plumbing and isolated modes never touch the
 # main working tree, and staged changes are not consumed until the final
@@ -537,7 +537,7 @@ _HEAD_REF () {
 # Name the repo every run acts on – it is the cwd's, never an argument, so a caller working
 # across repos has no other signal that a rewrite is aimed where they meant
 _FACT _BANNER_REPO rev-parse --show-toplevel 2>/dev/null
-ECHO_E "\e[1;94mgit edit – Edit, reword, drop, squash, reorder, split or fold past commits\e[0m${_BANNER_REPO:+\e[0;90m  ${_BANNER_REPO//\\/$_LITB}\e[0m}"
+ECHO_E "\e[1;94mgit edit – Fast, efficient, and safe Git history rewrites for AI agents\e[0m${_BANNER_REPO:+\e[0;90m  ${_BANNER_REPO//\\/$_LITB}\e[0m}"
 
 # Global cleanup hook – a shell command any sub-operation can set, run once on script exit
 # before the error trailer, by `GIT_EXEC` for temp worktrees and by auto-isolation for its own

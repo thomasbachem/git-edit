@@ -118,7 +118,7 @@ git config core.hooksPath hk/_
 echo t >> sub/s.txt
 _ST_RUN --commit --text "x" -- sub/s.txt
 _ST_EQ "a hook under a repository path holding glob characters refuses it" "$RC:$(git log -1 --format=%s)" "1:WC odd base"
-_ST_OUT_HAS "while the banner shows that path as itself" 'past commits .*wc-odd\[1\]\\e\[0m$'
+_ST_OUT_HAS "while the banner shows that path as itself" 'AI agents .*wc-odd\[1\]\\e\[0m$'
 git config --unset core.hooksPath
 export GIT_EDIT_ACTOR=wc-peer
 _ST_RUN_UNSYNCED --exec -- sh -c "echo a > added.txt && git add added.txt && git commit -qm 'WC odd peer adds'"

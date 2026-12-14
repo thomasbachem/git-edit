@@ -11,6 +11,7 @@ git edit HEAD~2..HEAD                                 # squash all three into th
 git edit --amend-into=auto                            # fold staged changes into the commit that owns the lines
 git edit --split=<commit> --text="Icons" -- src/svg/  # cut the icons out into a commit of their own
 git edit --move=<commit> --after=<anchor>             # slot a commit where it belongs
+git edit --commit --text="Fix parser" -- src/parse.js # commit just these paths at the tip
 git edit --land=feature                               # land a finished branch on the checked-out one
 git edit --undo                                       # take the last operation back
 ```
