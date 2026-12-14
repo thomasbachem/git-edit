@@ -2282,6 +2282,20 @@ _SHALLOW_HOLDER () {
 	return 1
 }
 
+# Tells whether <commit> is pushed only maybe – no ref holds it in git's view, and a shallow
+# clone's boundary hides whether one does – setting `REPLY` to the clause naming them, for
+# "may already be pushed" to open, and failing where it is pushed for sure or not at all
+_PUSHED_DOUBT () {
+	# Args: <commit>
+	local H
+	REPLY=""
+	_SHALLOW_LOAD
+	(( ${#_SHALLOW} )) || return 1
+	[ -z "$(git for-each-ref --count=1 --contains "$1" refs/remotes 2>/dev/null)" ] || return 1
+	H=$(_SHALLOW_HOLDER "$1") && [[ "$H" == *' '* ]] || return 1
+	REPLY=" (on: ${H%% *}) – this shallow clone's history of ${H%% *} ends at ${${H#* }:0:7}, hiding whether it holds ${1:0:7}"
+}
+
 # Refuses rewriting a shallow clone's boundary commit, whatever `--allow-pushed` says – git reads it
 # as a root, so every engine would rebuild it with no parent, cutting the branch off its history
 _GUARD_SHALLOW () {
@@ -2413,13 +2427,10 @@ _PUSHED_SINCE () {
 _GUARD_UNPUSHED () {
 	_GUARD_SHALLOW "$1"
 	[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && return 0
-	local C=$1 H=""
+	local C=$1
 	local CONTAINING=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
-	# Held only maybe – no ref holds it in git's view, and a boundary hides whether one does
-	(( ${#_SHALLOW} )) && [ -n "$CONTAINING" ] && [ -z "$(git for-each-ref --count=1 --contains "$C" refs/remotes 2>/dev/null)" ] && \
-		H=$(_SHALLOW_HOLDER "$C")
-	if [[ "$H" == *' '* ]]; then
-		PRINT_ERR "Commit ${C:0:7} may already be pushed (on: ${H%% *}) – this shallow clone's history of ${H%% *} ends at ${${H#* }:0:7}, hiding whether it holds ${C:0:7}"
+	if [ -n "$CONTAINING" ] && _PUSHED_DOUBT "$C"; then
+		PRINT_ERR "Commit ${C:0:7} may already be pushed$REPLY"
 		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
 		exit 1
 	fi
@@ -2659,7 +2670,8 @@ _GUARD_REACHABLE () {
 	# consents to the commit the caller named, not to one resolved on its behalf, so where a
 	# guess would compound with a shared-history rewrite, name the match and let them ask
 	if [ "${RESOLVED[2]}" = "patch-id" ] && _IS_PUSHED "${RESOLVED[1]}"; then
-		PRINT_ERR "$WHAT ${C:0:7} ($SUBJECT) is not in HEAD's history – it was likely rewritten as ${RESOLVED[1]:0:12}, already pushed"
+		if _PUSHED_DOUBT "${RESOLVED[1]}"; then REPLY=", which may already be pushed$REPLY"; else REPLY=", already pushed"; fi
+		PRINT_ERR "$WHAT ${C:0:7} ($SUBJECT) is not in HEAD's history – it was likely rewritten as ${RESOLVED[1]:0:12}$REPLY"
 		ECHO_E "\e[0;31m  Name it explicitly to rewrite it.\e[0m" >&2
 		exit 1
 	fi
@@ -3014,6 +3026,11 @@ _MOVE_REF () {
 		local -a SINCE
 		SINCE=(${="$(_PUSHED_SINCE "${W[-1]}" "${W[-2]}" "${${_UNDONE_LINE%%$'\t'*}%% *}")"})
 		if (( ${#SINCE} )); then
+			if [ "${SINCE[3]}" = pushed ] && _PUSHED_DOUBT "${SINCE[1]}"; then
+				PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, which may already be pushed$REPLY – nothing was undone"
+				ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to undo anyway.\e[0m" >&2
+				exit 1
+			fi
 			case ${SINCE[3]} in
 				(since) PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, pushed since that run (on: ${SINCE[2]}) – nothing was undone" ;;
 				(unknown) PRINT_ERR "Undoing it takes ${SINCE[1]:0:7} off ${W[-3]#refs/heads/}, and it is pushed (on: ${SINCE[2]}), whose reflog doesn't show it there before that run – nothing was undone" ;;
@@ -3035,8 +3052,13 @@ _MOVE_REF () {
 		[ -n "$LEAVING" ] && ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 		if [ -n "$ON" ]; then
 			_CLEANUP_HOOK=""
-			PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, $WHEN (on: $ON) – nothing was applied"
-			ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
+			if _PUSHED_DOUBT "$LEAVING"; then
+				PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, which may already be pushed$REPLY – nothing was applied"
+				ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – then continue, continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
+			else
+				PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, $WHEN (on: $ON) – nothing was applied"
+				ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
+			fi
 			_PAUSE_EXIT 1 retry
 		fi
 	fi
@@ -12854,6 +12876,11 @@ GIT_EXEC () {
 	if [ ${#OPT_ALLOW_PUSHED} -eq 0 ]; then
 		local LEAVING=$(_PUSHED_LEAVING "$ORIG_HEAD" "$NEW_HEAD")
 		if [ -n "$LEAVING" ]; then
+			if _PUSHED_DOUBT "$LEAVING"; then
+				PRINT_ERR "Command rewrote history that may already be pushed – it takes ${LEAVING:0:7} off $BRANCH$REPLY – not applied"
+				ECHO_E "\e[0;31m  Rewritten history is at $NEW_HEAD; deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
+				exit 1
+			fi
 			local ON=$(_REMOTES_CONTAINING "$LEAVING" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 			PRINT_ERR "Command rewrote pushed history – it takes ${LEAVING:0:7} off $BRANCH (on: ${ON:-a remote-tracking ref}) – not applied"
 			ECHO_E "\e[0;31m  Rewritten history is at $NEW_HEAD; pass --allow-pushed to override.\e[0m" >&2
@@ -19532,6 +19559,21 @@ _MERGE_DETECTS_RENAMES () {
 }
 
 
+# Refuses an auto fold's target <commit> where a remote holds it
+# – or may hold it, a shallow clone's boundary hiding whether one does
+_GUARD_AUTO_UNPUSHED () {
+	# Args: <what, "the staged lines were" or "'<path>' was"> <commit>
+	[ -n "$(_REMOTES_CONTAINING "$2")" ] || return 0
+	if _PUSHED_DOUBT "$2"; then
+		PRINT_ERR "Cannot auto-target: $1 last touched by ${2:0:7}, which may already be pushed$REPLY"
+		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass an explicit --amend-into=<sha>, or commit separately.\e[0m" >&2
+	else
+		PRINT_ERR "Cannot auto-target: $1 last touched by a pushed commit (${2:0:7})"
+		ECHO_E "\e[0;31m  Its history lies beyond the rewrite horizon – pass an explicit --amend-into=<sha>, or commit separately.\e[0m" >&2
+	fi
+	exit 1
+}
+
 # Resolves `--amend-into=auto` to the newest unpushed commit touching the staged paths
 # – conservative, since every staged path with history must agree on one target and paths
 # with none follow that consensus, and each refusal lists the per-path candidates
@@ -19595,11 +19637,7 @@ _RESOLVE_AMEND_TARGET () {
 	fi
 	if [ ${#BLAMED[@]} -eq 1 ]; then
 		C=${BLAMED[1]}
-		if [ -n "$(_REMOTES_CONTAINING "$C")" ]; then
-			PRINT_ERR "Cannot auto-target: the $STAGED lines were last touched by a pushed commit (${C:0:7})"
-			ECHO_E "\e[0;31m  Its history lies beyond the rewrite horizon – pass an explicit --amend-into=<sha>, or commit separately.\e[0m" >&2
-			exit 1
-		fi
+		_GUARD_AUTO_UNPUSHED "the $STAGED lines were" "$C"
 		ECHO_E "\e[0;90mauto-target: commit that last touched the $STAGED lines\e[0m"
 		AMEND_INTO_TARGET=$C
 		return
@@ -19615,11 +19653,7 @@ _RESOLVE_AMEND_TARGET () {
 			# New file – follows the consensus of the paths with history
 			continue
 		fi
-		if [ -n "$(_REMOTES_CONTAINING "$C")" ]; then
-			PRINT_ERR "Cannot auto-target: '$P' was last touched by a pushed commit (${C:0:7})"
-			ECHO_E "\e[0;31m  Its history lies beyond the rewrite horizon – pass an explicit --amend-into=<sha>, or commit separately.\e[0m" >&2
-			exit 1
-		fi
+		_GUARD_AUTO_UNPUSHED "'$P' was" "$C"
 		CAND_LINES+=("  $P -> ${C:0:7} ($(git log -1 --format=%s "$C"))")
 		if [ -z "$CANDIDATE" ]; then
 			CANDIDATE=$C
@@ -20907,12 +20941,15 @@ _GUARD_ONTO_LEAVING () {
 	C=$(_PUSHED_LEAVING "$1" "$2")
 	[ -n "$C" ] || return 0
 	ON=$(_REMOTES_CONTAINING "$C" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
-	if _IS_ANCESTOR "$C" "$3"; then
-		PRINT_ERR "Commit ${C:0:7} is already pushed (on: ${ON:-a remote-tracking ref}) – it lies below ${3:0:7}, the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	local WHY="is already pushed (on: ${ON:-a remote-tracking ref})" BELOW="" DOUBT=""
+	_PUSHED_DOUBT "$C" && DOUBT=1 WHY="may already be pushed$REPLY"
+	_IS_ANCESTOR "$C" "$3" && BELOW=" – it lies below ${3:0:7}, the fork the replant starts above, which $ONTO_UPSTREAM doesn't hold, so it leaves $ORIG_BRANCH"
+	PRINT_ERR "Commit ${C:0:7} $WHY$BELOW"
+	if [ -n "$DOUBT" ]; then
+		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
 	else
-		PRINT_ERR "Commit ${C:0:7} is already pushed (on: ${ON:-a remote-tracking ref})"
+		ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to override.\e[0m" >&2
 	fi
-	ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to override.\e[0m" >&2
 	exit 1
 }
 
@@ -22397,8 +22434,21 @@ GIT_LAND () {
 	local ON=$(_REMOTES_CONTAINING "${SPAN[1]}" | head -3 | tr '\n' ' ' | LC_ALL=C sed 's/ $//')
 	if [ -n "$ON" ]; then
 		local -i UNPUSHED=$(git rev-list --count "$LAND_TIP" "^$FORK" "^$TIP" --not --remotes 2>/dev/null)
-		PRINT_TEXT "%s of them already pushed (on: %s) – the replay lands copies under new SHAs, the pushed ones staying as they are." 33 \
-			"$(( ${#SPAN[@]} - UNPUSHED ))" "$ON"
+		# A shallow clone's graft hides from that count what a remote holds past its boundary
+		# – asked of each, those only maybe held named apart, the oldest unknown making every one so
+		local SC
+		_SHALLOW_LOAD
+		if (( ${#_SHALLOW} )); then
+			UNPUSHED=0
+			for SC in "${SPAN[@]}"; do _IS_PUSHED "$SC" || UNPUSHED+=1; done
+		fi
+		if _PUSHED_DOUBT "${SPAN[1]}"; then
+			PRINT_TEXT "%s of them may already be pushed%s – the replay lands copies under new SHAs, any pushed staying as they are." 33 \
+				"$(( ${#SPAN[@]} - UNPUSHED ))" "$REPLY"
+		else
+			PRINT_TEXT "%s of them already pushed (on: %s) – the replay lands copies under new SHAs, the pushed ones staying as they are." 33 \
+				"$(( ${#SPAN[@]} - UNPUSHED ))" "$ON"
+		fi
 	fi
 	if [ ${#OPT_DRY_RUN} -gt 0 ]; then
 		PRINT_TEXT "Dry run – would replay %s commit(s) onto %s at %s, nothing landed. Land it: %s" 33 "$REPLAYS" "$TARGET" "${TIP:0:12}" \
