@@ -6866,18 +6866,23 @@ _MERGE_ATTR_BARS () {
 
 # Leaves a file a sync did not write as it is – not writable, or changed by a peer since its read –
 # its entries still as before taking what landed, so it never shows as a staged revert, kept on
-# record, the checkout's mark held for the carry it names – a carry's named as left
+# record, the checkout's mark held for the carry it names – a carry's named as left, its entries
+# kept where the tip changed it again since
 _SYNC_UNWRITTEN () {
-	# Args: <source> <path> <item> [<why>, `not writable` by default] – reads the caller's `HOW`,
-	# `HOOK_BASE`, `FB_TIP` and `OLD`, adding to its `LEFT`, or to its `UNWRITTEN` and `NOT_BROUGHT`
+	# Args: <source> <path> <item> [<why>, `not writable` by default] – reads the caller's
+	# `HOW`, `HE`, `N`, `HOOK_BASE`, `FB_TIP` and `OLD`, adding to its `NOT_BROUGHT` and to
+	# its `LEFT` or `UNWRITTEN`
 	local WHY=${4:-not writable}
 	if [ "$HOW" = carry ]; then
 		LEFT+=("$3 – $WHY")
-		return 0
+		[ "${HE#* }" = "${N#* }" ] || return 0
+		_CARRY_QUEUE "$1" "$2" LEFT "$3 – $WHY"
+	else
+		_CARRY_QUEUE "$1" "$2"
+		UNWRITTEN+=("$3 ($WHY)")
 	fi
-	_CARRY_QUEUE "$1" "$2"
 	{ [ "$1" = "$2" ] || (( ${+FB_TIP[$1]} )); } && NOT_BROUGHT[$2]=${HOOK_BASE:-${FB_TIP[$1]:-$OLD}}
-	UNWRITTEN+=("$3 ($WHY)")
+	return 0
 }
 
 # Brings <checkout> from <old> to <new> – the one implementation behind both the sync a run makes of
@@ -7516,10 +7521,10 @@ _SYNC_CHECKOUT () {
 			LEFT+=("$NP – mid-merge in your index")
 			continue
 		fi
-		# Nothing goes through a symlink, wherever it points, or under a file
-		# of the caller's, which a restore would replace with a directory – named where
-		# the rewrite puts a file there, a rename with its source – a sync's entry
-		# still as before taking what landed, so a commit can't take that back
+		# Nothing goes through a symlink, wherever it points, or under a file of the caller's,
+		# which a restore would replace with a directory – named where the rewrite puts a file
+		# there, a rename with its source – an entry still as before taking what landed, a
+		# carry's where the tip has that still, so a commit can't take it back
 		if _LEADING_NON_DIR "$CO" "$P"; then
 			L=$REPLY
 			[ -n "${RENAMED_FROM[$P]}" ] && { [ -e "$CO/${RENAMED_FROM[$P]}" ] || [ -L "$CO/${RENAMED_FROM[$P]}" ]; } && \
@@ -7531,8 +7536,10 @@ _SYNC_CHECKOUT () {
 			elif [ -n "$N" ]; then
 				WHY="$NS$NP – your file $REPLY stands where its directory goes"
 			fi
-			if [ "$HOW" = sync ] && [ "$I" = "$O" ] && [ "$O" != "$N" ]; then
-				_SYNC_QUEUE "$P" "$N" "${WHY:+LEFT}" "$WHY"
+			if [ "$I" = "$O" ] && [ "$O" != "$N" ] && [ "$HE" = "$N" ]; then
+				_SYNC_NOTE_Q "$P" "$N" "${WHY:+LEFT}" "$WHY"
+			elif [ -n "$WHY" ] && [ "$I" = "$O" ] && [ "$O" != "$N" ]; then
+				LEFT+=("$WHY, changed again since the $NOUN")
 			elif [ -n "$WHY" ]; then
 				LEFT+=("$WHY")
 			fi
@@ -7959,17 +7966,15 @@ _SYNC_CHECKOUT () {
 				esac
 			fi
 		fi
-		# What no text merge takes stays as it is – a sync's entries still as before taking
-		# what landed, so the edits read as changes to that, never as a staged revert, a file
-		# kept on record, as a conflict's is, so no later sync or commit reads it as brought along
+		# What no text merge takes stays as it is – entries still as before taking what landed, a carry's
+		# where the tip has that still, so the edits read as changes to that, never as a staged revert,
+		# a file kept on record, as a conflict's is, so no later sync or commit reads it as brought along
 		if [ -n "$WHY" ]; then
 			if [ "$WHY" = "not writable" ]; then
 				_SYNC_UNWRITTEN "$SRC" "$P" "$ITEM"
-			elif [ "$HOW" = carry ]; then
-				LEFT+=("$ITEM – $WHY")
 			# A submodule or directory renamed has no file to write
 			elif [ "$SRC" != "$P" ] && { [ "${N% *}" = 160000 ] || { [ -d "$CO/$SRC" ] && [ ! -L "$CO/$SRC" ]; }; }; then
-				LEFT+=("$NP – $WHY")
+				if [ "$HOW" = carry ]; then LEFT+=("$ITEM – $WHY"); else LEFT+=("$NP – $WHY"); fi
 			elif [ "$SRC" != "$P" ]; then
 				# A rename's new path takes what landed, as a conflict's does, the edits staying
 				# untracked at the old one – a case-only rename's one file taking the new name
@@ -7986,12 +7991,19 @@ _SYNC_CHECKOUT () {
 					fi
 					L=", the edits left at $NS"
 				fi
-				_CARRY_QUEUE "$SRC" "$P"
+				if [ "$HOW" != carry ]; then _CARRY_QUEUE "$SRC" "$P"
+				elif [ "$HE" = "$N" ]; then _CARRY_QUEUE "$SRC" "$P" LEFT "$ITEM – $WHY$L"
+				else L+=", changed again since the $NOUN"; fi
 				(( ${+FB_TIP[$SRC]} )) && NOT_BROUGHT[$P]=$FBT
 				LEFT+=("$ITEM – $WHY$L")
 			else
 				# Staging as neither side has it stays, as it may be a peer's
-				if [ "$I" = "$O" ]; then _SYNC_QUEUE "$P" "$N" KEPT_EDITS "$NP ($WHY)"
+				if [ "$HOW" = carry ]; then
+					if [ "$I" = "$O" ] && [ "$HE" = "$N" ]; then _SYNC_NOTE_Q "$P" "$N" LEFT "$ITEM – $WHY"
+					elif [ "$I" = "$O" ]; then LEFT+=("$ITEM – $WHY, changed again since the $NOUN")
+					elif [ "$I" = "$N" ]; then LEFT+=("$ITEM – $WHY")
+					else LEFT+=("$ITEM – $WHY, staged as neither side has it"); fi
+				elif [ "$I" = "$O" ]; then _SYNC_QUEUE "$P" "$N" KEPT_EDITS "$NP ($WHY)"
 				elif [ "$I" = "$N" ]; then KEPT_EDITS+=("$NP ($WHY)")
 				else LEFT+=("$NP – $WHY, staged as neither side has it"); fi
 				[ -f "$CO/$P" ] && [ ! -L "$CO/$P" ] && NOT_BROUGHT[$P]=${HOOK_BASE:-$FBT}
