@@ -2706,13 +2706,15 @@ A file folded as staged that went back to the pre\-fold content before the
 fold landed, file and index entry alike, stays so, its entry taking what
 landed, named with the
 .B \-\-carry
-that brings it along, the sync bringing in a replay's change leaving it so too
-\(em but where a
+that brings it along, the sync bringing in a replay's change leaving it so too.
+A
 .B "git stash"
-made since the fold read it holds it as folded, the stash's own reset put it
-back, and it takes what landed, the checkout clean for the stash to apply.
-Changed since that stash, it stays as it is, and where it lacks what landed,
-it is named with the merge that brings that in, kept on record till then.
+made since the fold read it, holding it as folded, is named beside it, but
+never taken to have put it back, as no stash records the paths it reset.
+Changed past such a stash, it stays as it is, and where it lacks both what it
+folded and what landed, it is named with the merge that brings what landed
+in, kept on record till then \(em one still holding what it folded takes a
+replay's change as without a stash.
 .PP
 An untracked or ignored file standing where a file lands stays, the index
 taking what landed, so it shows as a change to that. A directory there, or a

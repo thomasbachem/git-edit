@@ -6399,15 +6399,15 @@ _RESYNC_FOLDED () {
 # Brings into <checkout>'s files what a fold's replay changed in those it folded as staged
 # – a landing above its target, say – by the sync, which merges each from what the fold
 # read, where any differs so at <new> – where the sync can't run, naming each file's merge
-# • One put back to what <old> has meanwhile, file and entry, is the caller's, kept and named, the
-#   sync leaving it as it is – but where a stash made since the fold read it holds it as read: the
-#   stash's own reset, which leaves nothing of the caller's in the file, so it takes what landed
-# • One such a stash put back that changed since, lacking what landed, is named with its merge
+# • One put back to what <old> has meanwhile, file and entry, is kept and named, the sync leaving
+#   it as it is – a stash made since the fold read it, holding it as read, only words that, as
+#   no stash records the paths it reset
+# • One changed past such a stash, lacking what it folded and what landed, is named with its merge
 _SYNC_FOLDED () {
 	# Args: <checkout> <old tip> <new tip> – reads `_FOLD_READ` and `_FOLD_STASH`
 	[ -n "$_IN_LANDED_STEP" ] || { _LANDED_STEP "$0" "$@"; return; }
-	local CO=$1 P S GD CARRY_TMP SYMLINKS ID _MERGE_FILE_IDS=-
-	local -a GO BACK OTHER TAKEN EDITED CHANGED
+	local CO=$1 P S ID _MERGE_FILE_IDS=-
+	local -a GO BACK OTHER BY_STASH EDITED CHANGED
 	local -A TREE_ENT AT_NEW AT_OLD READ IDX_ENT STASHED NOT_BROUGHT
 	[ -n "${_FOLD_READ[1]}" ] && [ "${_FOLD_READ[1]}" -ef "$CO" ] && (( ${#_FOLD_READ} > 2 )) || return 0
 	_TREE_ENTRIES "$2" "${(@)_FOLD_READ[3,-1]}"
@@ -6440,24 +6440,13 @@ _SYNC_FOLDED () {
 			for P in "${BACK[@]}" "${OTHER[@]}"; do [ "${TREE_ENT[$P]}" = "${READ[$P]}" ] && STASHED[$P]=1; done
 		done
 	fi
-	# Written only where the sync would run, the checkout on <new> still, over the file as read
-	if (( ${#STASHED} )) && _SYNCS_CHECKOUT "$CO" && [ "$(git -C "$CO" rev-parse -q --verify HEAD 2>/dev/null)" = "$3" ]; then
-		_FACT GD -C "$CO" rev-parse --absolute-git-dir 2>/dev/null
-		CARRY_TMP="$GD/git-edit-fold.$$"
-		_TEMP_FILES+=("$CARRY_TMP")
-		SYMLINKS=$(git -C "$CO" config --bool core.symlinks 2>/dev/null)
-		for P in "${BACK[@]}"; do
-			(( ${+STASHED[$P]} )) && _CARRY_TAKE "$CO" "$P" "${AT_NEW[$P]}" "${AT_OLD[$P]:+${AT_OLD[$P]#* }}" && TAKEN+=("$P")
-		done
-		BACK=("${(@)BACK:|TAKEN}")
-		(( ${#TAKEN} )) && PRINT_TEXT "Stashed meanwhile, put back to the pre-fold content – now as they landed, the stash still holding what you folded: %s" 32 "$(_ALL_PATHS "${TAKEN[@]}")"
-	fi
-	# Changed since a stash put it back, it is named where it lacks what landed on what <old> has,
-	# as `_LANDING_LACKED` reads it – never where it holds that or no text merge tells
+	# Changed past such a stash, named where it lacks what it folded and what landed on <old>,
+	# as `_LANDING_LACKED` reads it – never where it holds either or no text merge tells
 	for P in "${OTHER[@]}"; do
-		(( ${+STASHED[$P]} )) && ID=$(git -C "$CO" hash-object -w -- "$P" 2>/dev/null) && [ -n "$ID" ] && \
-			[ "$ID" != "${AT_NEW[$P]#* }" ] || continue
-		_LANDING_LACKED "$ID" "${AT_OLD[$P]#* }" "${AT_NEW[$P]#* }" && EDITED+=("$P")
+		(( ${+STASHED[$P]} )) && [[ "${READ[$P]% *}" == 100(644|755) ]] && \
+			ID=$(git -C "$CO" hash-object -w -- "$P" 2>/dev/null) && [ -n "$ID" ] && [ "$ID" != "${AT_NEW[$P]#* }" ] || continue
+		_LANDING_LACKED "$ID" "${AT_OLD[$P]#* }" "${READ[$P]#* }" && \
+			_LANDING_LACKED "$ID" "${AT_OLD[$P]#* }" "${AT_NEW[$P]#* }" && EDITED+=("$P")
 	done
 	# The replay's change merged in – but for a file put back, or edited past a stash's put-back
 	for P in "${(@)_FOLD_READ[3,-1]}"; do
@@ -6484,7 +6473,7 @@ _SYNC_FOLDED () {
 	fi
 	if (( ${#EDITED} )); then
 		_TODO_ADD "the merge of $(_ALL_PATHS "${EDITED[@]}")" "%s" 33 \
-			"Stashed meanwhile, then changed – they lack what landed, the stash having put them back to the pre-fold content: merge it in once you mean to:"
+			"Stashed meanwhile, then changed – they lack what landed and what you folded, which the stash holds: merge it in once you mean to:"
 		for P in "${EDITED[@]}"; do
 			_MERGE_CMD "$2" "$3" "$P" "$P" "$P"
 			_TODO_CMD "$REPLY"
@@ -6495,7 +6484,9 @@ _SYNC_FOLDED () {
 	(( ${#NOT_BROUGHT} )) && _UNBROUGHT_NOTE "$CO" "$2" "$3"
 	if (( ${#BACK} )); then
 		_CARRY_CMD "$CO" "$2"
-		PRINT_TEXT "Put back to the pre-fold content meanwhile, file and index – kept so, as changes taking back what landed: %s – bring them along with: %s" 33 "$(_ALL_PATHS "${BACK[@]}")" "$REPLY"
+		BY_STASH=("${(@k)STASHED}") && BY_STASH=("${(@)BACK:*BY_STASH}") BACK=("${(@)BACK:|BY_STASH}")
+		(( ${#BACK} )) && PRINT_TEXT "Put back to the pre-fold content meanwhile, file and index – kept so, as changes taking back what landed: %s – bring them along with: %s" 33 "$(_ALL_PATHS "${BACK[@]}")" "$REPLY"
+		(( ${#BY_STASH} )) && PRINT_TEXT "Put back to the pre-fold content meanwhile, file and index – kept so, as changes taking back what landed, a stash made since holding what you folded: %s – bring them along with: %s" 33 "$(_ALL_PATHS "${BY_STASH[@]}")" "$REPLY"
 	fi
 	return 0
 }

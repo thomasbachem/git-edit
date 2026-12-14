@@ -1,11 +1,10 @@
-# A staged fold landing after its files went back to the pre-fold content, entries and all, tells a
-# stash from the caller's own put-back:
-# • A stash made since the fold read them holds what it folded – the files take what landed, the
-#   checkout clean, the stash then popping cleanly – at a pause, plain and `--snapshot`, or as the
-#   run goes on, an added file too
-# • Put back otherwise, or by a stash made before the fold read them, they stay so, named with the
-#   carry that brings them along
-_ST_SCENARIO "\e[1;96m[398] a fold stashed meanwhile brings its files along\e[0m"
+# A staged fold landing after its files went back to the pre-fold content, entries and all, keeps
+# them so, never written on a stash's word, as no stash records the paths it reset:
+# • A stash made since the fold read them, holding what it folded, words their naming with the
+#   carry – at a pause, plain and `--snapshot`, or as the run goes on, an added file too – and the
+#   carry brings them along, the stash then popping cleanly
+# • Put back otherwise, or by a stash made before the fold read them, the carry alone names them
+_ST_SCENARIO "\e[1;96m[398] a fold stashed meanwhile names its files with the carry\e[0m"
 local FS_HOW FS_ORIG
 
 # Commits A and B, the checkout's f.txt and n.txt staged to fold into A
@@ -35,10 +34,14 @@ for FS_HOW in plain snapshot inline; do
 		git stash -q
 		_ST_RUN --no-verify --continue
 	fi
-	_ST_EQ "lands, its stashed files as they landed, the checkout clean ($FS_HOW)" \
-		"$RC:$(sed -n 3p f.txt):$(cat n.txt 2>/dev/null):$(git status --porcelain | tr '\n' '|')" "0:THREE:n:"
-	_ST_OUT_HAS "named as stashed ($FS_HOW)" '^Stashed meanwhile.*: f\.txt, n\.txt$'
-	_ST_OUT_LACKS "never as put back by hand ($FS_HOW)" 'Put back to the pre-fold content'
+	_ST_EQ "lands, its stashed files kept as put back, their entries what landed ($FS_HOW)" \
+		"$RC:$(sed -n 3p f.txt):$([ -e n.txt ] && print there):$(git show :f.txt | sed -n 3p):$(git show :n.txt)" "0:3::THREE:n"
+	_ST_OUT_HAS "named with the carry, worded by the stash ($FS_HOW)" \
+		"^Put back to the pre-fold content meanwhile.*a stash made since holding what you folded: f\.txt, n\.txt – .*git edit --carry=${FS_ORIG:0:12}$"
+	_ST_OUT_LACKS "never as stashed and taken ($FS_HOW)" 'Stashed meanwhile'
+	_ST_OUT_LACKS "nor as come along ($FS_HOW)" '^Your checkout came along'
+	_ST_RUN --carry="$FS_ORIG"
+	_ST_EQ "the carry named brings them along ($FS_HOW)" "$RC:$(sed -n 3p f.txt):$(cat n.txt 2>/dev/null):$(git status --porcelain | tr '\n' '|')" "0:THREE:n:"
 	git stash pop -q >/dev/null 2>&1
 	_ST_EQ "the stash then pops cleanly ($FS_HOW)" "$?:$(git status --porcelain | tr '\n' '|'):$(git stash list | wc -l | tr -d ' ')" "0::0"
 done
@@ -52,7 +55,7 @@ _ST_RUN --no-verify --continue
 _ST_EQ "lands, the files put back kept so, their entries what landed" \
 	"$RC:$(sed -n 3p f.txt):$([ -e n.txt ] && print there):$(git show :f.txt | sed -n 3p):$(git show :n.txt)" "0:3::THREE:n"
 _ST_OUT_HAS "named with the carry" "^Put back to the pre-fold content meanwhile.*: f\.txt, n\.txt – .*git edit --carry=${FS_ORIG:0:12}$"
-_ST_OUT_LACKS "never as stashed" '^Stashed meanwhile'
+_ST_OUT_LACKS "never as stashed" 'a stash made since'
 _ST_RUN --carry="$FS_ORIG"
 _ST_EQ "the carry named brings them along" "$RC:$(sed -n 3p f.txt):$(cat n.txt 2>/dev/null):$(git status --porcelain | tr '\n' '|')" "0:THREE:n:"
 
@@ -65,4 +68,5 @@ git checkout -q HEAD -- f.txt
 _ST_RUN --no-verify --continue
 _ST_EQ "lands, the file put back by hand kept so" "$RC:$(sed -n 3p f.txt)" "0:3"
 _ST_OUT_HAS "named as put back" '^Put back to the pre-fold content meanwhile.*: f\.txt – '
+_ST_OUT_LACKS "never as stashed (early)" 'a stash made since'
 cd "$TMP/repo"
