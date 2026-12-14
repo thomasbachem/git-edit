@@ -30531,19 +30531,37 @@ if [ ${#OPT_UNDO} -gt 0 ] || [ ${#OPT_STATUS} -gt 0 ] || [ ${#OPT_CARRY} -gt 0 ]
 		fi
 		exit 1
 	fi
-	# Nor do `--undo`, `--status` and `--carry` read a placement, a confirmation or a check
-	# – `--verify` beside `--undo` left to its own refusal above
+	# Nor do `--undo`, `--status` and `--carry` read a placement, a confirmation, a check or its
+	# skip, or an allow flag – `--undo` reading `--allow-pushed`, its `--verify` refused above
 	if [ ${#OPT_UNDO} -gt 0 ] || [ ${#OPT_STATUS} -gt 0 ] || [ ${#OPT_CARRY} -gt 0 ]; then
 		STANDALONE_OPT=${STANDALONE_GOT[1]}
 		STANDALONE_GOT=()
-		for STRAY_OPT STRAY_ARR in --at OPT_AT --after OPT_AFTER --before OPT_BEFORE -y OPT_YES --verify OPT_VERIFY --verify-span OPT_VERIFY_SPAN; do
-			[[ $STRAY_OPT == --verify* ]] && [ ${#OPT_UNDO} -gt 0 ] && continue
+		for STRAY_OPT STRAY_ARR in --at OPT_AT --after OPT_AFTER --before OPT_BEFORE -y OPT_YES --verify OPT_VERIFY \
+				--verify-span OPT_VERIFY_SPAN --no-verify OPT_NO_VERIFY --no-verify-span OPT_NO_VERIFY_SPAN \
+				--allow-pushed OPT_ALLOW_PUSHED --allow-new-path OPT_ALLOW_NEW_PATH --allow-mode-change OPT_ALLOW_MODE_CHANGE; do
+			[[ $STRAY_OPT == (--verify*|--allow-pushed) ]] && [ ${#OPT_UNDO} -gt 0 ] && continue
 			(( ${#${(P)STRAY_ARR}} )) && STANDALONE_GOT+=("$STRAY_OPT")
 		done
 		if (( ${#STANDALONE_GOT} )); then
 			_USAGE_POINT=1
 			PRINT_ERR "$STANDALONE_OPT never reads ${(j: or :)STANDALONE_GOT}, so nothing was done"
 			ECHO_E "\e[0;31m  Run it by itself: git edit ${STANDALONE_OPT}${OPT_CARRY[1]#--carry}\e[0m" >&2
+			exit 1
+		fi
+	fi
+	# Nor does `--selftest` read anything but `--jobs` – its scenarios run `git-edit` in repositories
+	# of their own, each with the flags it names itself – a flag of one mode alone refused above
+	if [ ${#OPT_SELFTEST} -gt 0 ]; then
+		STANDALONE_GOT=()
+		for STRAY_OPT STRAY_ARR in --at OPT_AT --after OPT_AFTER --before OPT_BEFORE -y OPT_YES \
+				--allow-pushed OPT_ALLOW_PUSHED --allow-new-path OPT_ALLOW_NEW_PATH --allow-mode-change OPT_ALLOW_MODE_CHANGE \
+				--verify OPT_VERIFY --no-verify OPT_NO_VERIFY --verify-span OPT_VERIFY_SPAN --no-verify-span OPT_NO_VERIFY_SPAN; do
+			(( ${#${(P)STRAY_ARR}} )) && STANDALONE_GOT+=("$STRAY_OPT")
+		done
+		if (( ${#STANDALONE_GOT} )); then
+			_USAGE_POINT=1
+			PRINT_ERR "--selftest never reads ${(j: or :)STANDALONE_GOT}, so nothing was done"
+			ECHO_E "\e[0;31m  Run it by itself: git edit ${OPT_SELFTEST[1]}${OPT_JOBS:+ ${OPT_JOBS[1]}}\e[0m" >&2
 			exit 1
 		fi
 	fi

@@ -2267,7 +2267,19 @@ and
 .B \-\-verify
 and
 .B \-\-verify\-span
-too.
+too. So do
+.BR \-\-no\-verify ,
+.BR \-\-no\-verify\-span ,
+.B \-\-allow\-new\-path
+and
+.B \-\-allow\-mode\-change
+beside any of them, and
+.B \-\-allow\-pushed
+beside
+.B \-\-status
+and
+.BR \-\-carry ,
+which move no branch.
 .IP
 Each tag the run moved under
 .B edit.followTag
@@ -2517,7 +2529,9 @@ scenario names in a
 .B # needs
 mark, and its trailer says what ran. That is for runs during development \(em
 a pick proves only what it ran, and a commit or a release takes the whole
-suite.
+suite. Any flag beside it but
+.B \-\-jobs
+refuses, as its scenarios name their own.
 .TP
 .BR \-\-jobs [ =\fIn\fR ]
 With
