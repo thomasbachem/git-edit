@@ -2711,6 +2711,8 @@ that brings it along, the sync bringing in a replay's change leaving it so too
 .B "git stash"
 made since the fold read it holds it as folded, the stash's own reset put it
 back, and it takes what landed, the checkout clean for the stash to apply.
+Changed since that stash, it stays as it is, and where it lacks what landed,
+it is named with the merge that brings that in, kept on record till then.
 .PP
 An untracked or ignored file standing where a file lands stays, the index
 taking what landed, so it shows as a change to that. A directory there, or a
