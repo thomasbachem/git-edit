@@ -2793,7 +2793,9 @@ second, never through the sync's merges and file writes, and not at all for a
 move leaving the tree as it was, a reword's say. Where another process holds
 it past the wait, about 5 s, the move lands all the same \(em no peer commits
 while that lock is held \(em its sync re\-syncing the entries once it is free,
-naming those it can't reach, as below.
+naming those it can't reach, as below. A branch checked out twice has each
+other checkout's index lock held across the move likewise, taken after its own
+and let go of with it, its stranded entries re\-synced in that hold.
 .PP
 Where the sync can't run \(em a checkout halfway through a merge, rebase or
 cherry\-pick, its index locked by another run past the wait, the other run's

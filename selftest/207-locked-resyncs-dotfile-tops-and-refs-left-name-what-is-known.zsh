@@ -127,13 +127,14 @@ _ST_EQ "a peer's change only textconv hides survives the step, in bash from the 
 
 # Another checkout of the branch whose index was locked is told a step resetting only entries
 # still on the pre-rewrite tip – run in zsh from its subdirectory, a peer's staging there kept
+# – locked before the run, as its move holds that lock too
 _ST_PZ_NEW rl3
 mkdir sub
 _ST_PZ_C a.txt a "RL3 base" && _ST_PZ_C "$RL_F" one "RL3 f" && _ST_PZ_C "$RL_F" two "RL3 f two" && _ST_PZ_C g.txt g "RL3 g"
 RL_WT=$TMP/rl3-wt
 git worktree add -q -f "$RL_WT" main
 RL_GD=$(git -C "$RL_WT" rev-parse --absolute-git-dir)
-_RL_LOCK_HOOK "$(git rev-parse --git-common-dir)" "$RL_GD/index.lock"
+: > "$RL_GD/index.lock"
 RL_OLD=$(git rev-parse HEAD)
 PATH="$RL_NAP:$PATH" _ST_RUN -d -y "$(git rev-parse HEAD~1)"
 _ST_EQ "the drop lands, the other checkout's index locked" "$RC:$(git show "HEAD:$RL_F")" "0:one"
