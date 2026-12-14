@@ -11062,8 +11062,8 @@ _KEYED_LOG () {
 #   leaves the run that brought it in
 # • That run is the first since the commit was made to bring its key onto <ref>, one bringing it
 #   back later counting not – a reword, fold or split giving it new subject or paths brings it anew
-# • A run whose old or new tip is gone brings none – a log failing otherwise fails it,
-#   `git log`'s reason in `REPLY`
+# • A run whose old or new tip is gone brings none, an unborn <ref> has none – a log failing
+#   otherwise fails it, `git log`'s reason in `REPLY`
 _PENDING_FIXUPS () {
 	# Args: <ref>
 	local L K JF BY OLD NEW
@@ -11072,7 +11072,11 @@ _PENDING_FIXUPS () {
 	local -i SINCE=0 LEFT
 	# Read as basic regexps whatever `grep.patternType` the caller set – `fixed` reads `^` as itself
 	MARKS=(--basic-regexp --grep='^fixup! ' --grep='^amend! ' --grep='^squash! ')
-	_KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes || return 1
+	if ! _KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes; then
+		# An unborn <ref> holds none – one naming a commit git can't read still fails
+		git rev-parse -q --verify "$1" >/dev/null && return 1
+		return 0
+	fi
 	for L in "${reply[@]}"; do
 		K=${L#*$'\t'}
 		_MARKER_NAME "${${K#*$'\t'}%%$'\t'*}" || continue
@@ -11152,7 +11156,8 @@ _SQUASH_OWN_PLAN () {
 	if (( ! ${#OWN} )); then
 		PRINT_TEXT "No pending fixups of yours on %s – nothing to squash" 32 "${REF#refs/heads/}"
 		(( OTHERS )) && PRINT_TEXT "%s other pending fixup(s) there are other callers' to squash – %s lists them" 33 "$OTHERS" "git edit --status"
-		PRINT_COMPLETED "$(git rev-parse HEAD)" "$REF" false "no pending fixups of yours"
+		# Quiet on an unborn branch, which has no `HEAD` to name
+		PRINT_COMPLETED "$(git rev-parse -q --verify HEAD)" "$REF" false "no pending fixups of yours"
 		exit 0
 	fi
 	if (( OTHERS )); then
