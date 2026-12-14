@@ -6372,7 +6372,8 @@ _RESYNC_FOLDED () {
 	AT_OLD=("${(@kv)TREE_ENT}")
 	TREE_ENT=()
 	_TREE_ENTRIES "$TREE" "$@"
-	for P in "$@"; do PAIRS+=("$P" "${TREE_ENT[$P]}"); done
+	# A directory's tree is no entry, its files listed apart
+	for P in "$@"; do [[ "${TREE_ENT[$P]}" == 040000* ]] || PAIRS+=("$P" "${TREE_ENT[$P]}"); done
 	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
 	KEPT=("${RESET_KEPT[@]}") LOCKED=("${RESET_LOCKED[@]}") PAIRS=()
 	# One the move re-synced already as stranded, under the index lock it held across it
