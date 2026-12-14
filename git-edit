@@ -4904,7 +4904,7 @@ _HALFWAY_THROUGH () {
 # where `core.symlinks` is off, as git writes one there
 _CARRY_TAKE () {
 	# Args: <checkout> <path> <entry> <hash> – reads the caller's `CARRY_TMP` and `SYMLINKS`
-	local CO=$1 P=$2 D TMPF=$CARRY_TMP
+	local CO=$1 P=$2 D TMPF=$CARRY_TMP RO=""
 	if [ -z "$3" ]; then
 		[ "$(_WORKTREE_HASH "$CO" "$P")" = "$4" ] || return 1
 		rm -f "$CO/$P" 2>/dev/null || return 2
@@ -4919,8 +4919,17 @@ _CARRY_TAKE () {
 	elif [ "${3% *}" = 120000 ]; then
 		git cat-file blob "${3#* }" > "$TMPF" 2>/dev/null || { rm -f "$TMPF"; return 2; }
 	else
-		git -C "$CO" cat-file --filters --path="$P" "${3#* }" > "$TMPF" 2>/dev/null || { rm -f "$TMPF"; return 2; }
-		if [ "${3% *}" = 100755 ]; then chmod 755 "$TMPF"; else chmod 644 "$TMPF"; fi
+		# A file it replaces keeps its other permissions, a write-protected one written all the same,
+		# as the merged write does – a new one takes the umask's, as git writes one
+		if [ -n "$4" ] && [ -f "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
+			cp -p "$CO/$P" "$TMPF" 2>/dev/null && \
+				{ git -C "$CO" cat-file --filters --path="$P" "${3#* }" > "$TMPF" || \
+				  { RO=1 && chmod u+w "$TMPF" && git -C "$CO" cat-file --filters --path="$P" "${3#* }" > "$TMPF"; }; } 2>/dev/null
+		else
+			git -C "$CO" cat-file --filters --path="$P" "${3#* }" > "$TMPF" 2>/dev/null
+		fi || { rm -f "$TMPF"; return 2; }
+		if [ "${3% *}" = 100755 ]; then chmod +x "$TMPF"; else chmod -x "$TMPF"; fi
+		[ -n "$RO" ] && chmod u-w "$TMPF" 2>/dev/null
 	fi
 	if [ "$(_WORKTREE_HASH "$CO" "$P" 2>/dev/null)" != "$4" ]; then
 		rm -f "$TMPF"
