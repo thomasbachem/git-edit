@@ -1450,7 +1450,9 @@ Elsewhere a binary taken from a put, a tree or a file whole that differs from
 what such a run left takes it back as well, unless it is the checkout's own
 file and the record or the checkout's mark shows a sync brought it past that
 run \(em input from elsewhere, or a checkout no sync brought along, tells
-nothing of what it was built on. Where it holds edits made on the landed
+nothing of what it was built on. A commit or an amend made in the checkout
+since leaves its files as they were, so the mark still tells there, unlike
+a branch switch away and back. Where it holds edits made on the landed
 version,
 .B \-\-base
 lets it through.

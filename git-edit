@@ -8878,8 +8878,12 @@ _UNBROUGHT_UNSEEN () {
 # • Nothing either where the checkout's `HEAD` moved since but by git-edit's own ref moves – a
 #   switch away and back, say, while the branch moved, its files as git left them, not as the mark
 #   tells – or where its reflog no longer names the entry the mark was written at
+# • `-c` reads it past commits made in the checkout too, which leave its files as they were
+#   – for what a file was built on, not the tip it stands on
 _BROUGHT_READ () {
-	# Args: <checkout> <ref> [<file>]
+	# Args: [-c] <checkout> <ref> [<file>]
+	local C=""
+	[ "$1" = -c ] && C=1 && shift
 	local F=$3 TEXT L G A
 	local -a T E
 	REPLY="" reply=()
@@ -8898,7 +8902,8 @@ _BROUGHT_READ () {
 		# as git-edit's own moves of the branch leave the entry before it no tip to compare with
 		G=${L#*$'\t'*$'\t'}
 		A=${${G#checkout: moving from }%% to *}
-		[[ "$G" == "git edit: "* || "$G" == "reset: moving to HEAD" ]] || [ "$G" = "checkout: moving from $A to $A" ] || return 0
+		[[ "$G" == "git edit: "* || "$G" == "reset: moving to HEAD" ]] || [ "$G" = "checkout: moving from $A to $A" ] || \
+			{ [ -n "$C" ] && [[ "$G" == ("commit: "|"commit (amend): ")* ]]; } || return 0
 	done
 	(( ${E[(Ie)${TEXT#*$'\n'}]} )) || return 0
 	REPLY=${T[2]}
@@ -15437,11 +15442,11 @@ _GUARD_WHOLE_LANDINGS () {
 						if (( ${#R} >= 4 )) && [ "${R[2]}" = "${M[2]}" ] && [ "${R[3]}" = "${M[3]}" ] && [ -n "$CO_FILE" ]; then
 							KIND=binary GONE=", its sync leaving the binary in your checkout as it was"
 						else
-							# Only the checkout's own file shows it was built on what landed, on the base
-							# its record names or a sync's mark – an edit or a patch rests on the tip
+							# Only the checkout's own file shows it was built on what landed, on the base its record
+							# names or a sync's mark, past commits since – an edit or a patch rests on the tip
 							[[ "$_WHOLE_WHAT" == "Changed by "* ]] && continue
 							if [ -n "$CO_FILE" ] && (( ! ${#R} )); then
-								[ -n "$MARK_READ" ] || { MARK_READ=1; _BROUGHT_READ "$TOPDIR" "$REF"; (( ${#reply} )) || MARK=$REPLY; }
+								[ -n "$MARK_READ" ] || { MARK_READ=1; _BROUGHT_READ -c "$TOPDIR" "$REF"; (( ${#reply} )) || MARK=$REPLY; }
 								R=($MARK)
 							fi
 							[ -n "$CO_FILE" ] && (( ${#R} )) && { git merge-base --is-ancestor "${M[3]}" "${R[1]}" 2>/dev/null || \
