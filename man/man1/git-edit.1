@@ -1769,8 +1769,10 @@ holding, which counts as one that may already be pushed.
 In a shallow clone the guard reads past the boundary, which git's own walk
 stops at: a commit the boundary a remote\-tracking ref holds names as its
 parent, or one below that parent, counts as pushed, and where that parent is
-missing, a commit not above the boundary may lie below it and refuses too,
-as one that may already be pushed, naming
+missing, a commit not above the boundary may lie below it and refuses too
+\(em unless each parent missing is one below the commit's own history's
+boundary, as in a depth\-1 clone of every branch \(em as one that may
+already be pushed, naming
 .BR "git fetch \-\-deepen" .
 The boundary commit itself is never rewritten, given or not \(em git reads it
 as a root, so a rewrite would cut the branch off the history it names.
