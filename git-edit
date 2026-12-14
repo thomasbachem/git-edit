@@ -3477,7 +3477,7 @@ _RESYNC_OWED () {
 #   it, or once 15 s old – an older build moves the ref without the lock and journals it after,
 #   at once or past a wait of up to 5 s for the lock, and a live run's move is never adopted
 _ADOPT_KILLED_MOVE () {
-	local REF JF LINE NEW SUBJ WHEN OLD LABEL ACTOR MARK JOURNALED="" HOLDER DEAD="" YOUNG="" TAB=$'\t'
+	local REF JF LINE NEW SUBJ WHEN OLD LABEL ACTOR MARK JOURNALED="" HOLDER DEAD="" YOUNG="" NOTE CARRY TAB=$'\t'
 	local -i OWED=0
 	local -a T
 	local -A WHOLE_IDX
@@ -3546,18 +3546,22 @@ _ADOPT_KILLED_MOVE () {
 	_JOURNAL_UNLOCK "$JF"
 	# Done only where no locked index kept an entry – else owed by this run, taken on once it is gone
 	_RESYNC_STRANDED_NOTE "$REF" "$OLD" "$NEW" && [ -n "$MARK" ] && _RESYNC_MARK_DONE "$REF" "$OLD" "$NEW" "$MARK"
+	NOTE=$REPLY
+	# Its checkout's sync never reached either way – the move's hold may
+	# have re-synced every entry, leaving nothing stranded to tell by
+	_STOPPED_CARRY "$REF" "$OLD" "$NEW" "$LABEL"
+	CARRY=$REPLY
 	if [ -z "$JOURNALED" ]; then
 		PRINT_TEXT "A run moved %s but was stopped before recording it – journaled from the reflog: %s (%s → %s)%s" 33 \
-			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}" "$REPLY"
-	elif [ -n "$REPLY" ]; then
+			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}" "$NOTE"
+	elif [ -n "$NOTE" ]; then
 		PRINT_TEXT "A run moved %s but was stopped before re-syncing the index: %s (%s → %s)%s" 33 \
-			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}" "$REPLY"
-	else
-		return 0
+			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}" "$NOTE"
+	elif [ -n "$CARRY" ]; then
+		PRINT_TEXT "A run moved %s but was stopped before bringing its checkout along: %s (%s → %s)" 33 \
+			"${REF#refs/heads/}" "$LABEL${ACTOR:+ by $ACTOR}" "${OLD:0:7}" "${NEW:0:7}"
 	fi
-	# Stopped before its re-sync, it never reached its checkout's sync either
-	_STOPPED_CARRY "$REF" "$OLD" "$NEW" "$LABEL"
-	[ -n "$REPLY" ] && PRINT_TEXT "Its checkout was not brought along – bring it along with: %s" 33 "$REPLY"
+	[ -n "$CARRY" ] && PRINT_TEXT "Its checkout was not brought along – bring it along with: %s" 33 "$CARRY"
 	return 0
 }
 
@@ -3614,10 +3618,10 @@ _ADOPT_CARRIED_RESYNCS () {
 	return 0
 }
 
-# Puts into `REPLY` the carry that brings <ref>'s checkout along after its move from <old> to <new>
-# stopped short of its sync – nothing where the move changed no file, the branch is checked out
-# nowhere, a commit's paths stand in the checkout as they landed (files and entries) or an undo
-# keeps what a commit, fold or `--exec` only adding commits landed
+# Puts into `REPLY` the carry that brings <ref>'s checkout along after its move from <old>
+# to <new> stopped short of its sync – nothing where the move changed no file, the branch is
+# checked out nowhere, its mark says <new>, a commit's paths stand in the checkout as they landed
+# (files and entries) or an undo keeps what a commit, fold or `--exec` only adding commits landed
 _STOPPED_CARRY () {
 	# Args: <ref> <old> <new> <label>
 	local CO KIND=${4%% *} D
@@ -3629,6 +3633,10 @@ _STOPPED_CARRY () {
 	fi
 	_SAME_TREE "$2" "$3" && return 0
 	CO=$(_BRANCH_CHECKOUT "$1") && [ -d "$CO" ] || return 0
+	# Brought along already, by a sync the run finished before it was stopped
+	_BROUGHT_READ "$CO" "$1"
+	[ "$REPLY" = "$3" ] && (( ! ${#reply} )) && { REPLY=""; return 0; }
+	REPLY=""
 	# A commit of the checkout's own files whole holds them as they landed – one composed from inputs
 	# left them as they were, told by the files themselves, as an adopted move's label says neither
 	if [ "$KIND" = commit ]; then

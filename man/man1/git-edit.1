@@ -2827,9 +2827,10 @@ or
 .BR "git clean" ,
 which run later would take an edit another session made since; an index git
 can't write as the sync runs is named with that carry too. A run stopped by a
-second signal past its move, or killed there and journaled by a later run,
-names that carry as well, and the next landing's sync brings along what the
-landings its checkout missed changed, from the mark. A carry partway through a
+second signal past its move, or killed there or in its sync and taken on by a
+later run, names that carry as well \(em never once the checkout's mark says
+its sync brought it to the new tip \(em and the next landing's sync brings
+along what the landings its checkout missed changed, from the mark. A carry partway through a
 rebase refuses, naming the rebase, its branch and the step it stopped at, and
 the
 .B "git rebase \-\-continue"
