@@ -99,7 +99,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	STATE_FIXUP STATE_FOLD STATE_FORK STATE_HEAD_WITH_FIXUP STATE_MAINDIR STATE_MARKED STATE_MESSAGE \
 	STATE_MODE_STRAY STATE_MOVED STATE_NO_VERIFY STATE_OPERATION STATE_ORIG_HEAD STATE_PATHSPECS STATE_PLACED \
 	STATE_PLACE_AT STATE_PLACE_LABEL STATE_PUSHED_HELD STATE_PUSHED_HELD_SET STATE_REBASEBASE STATE_REPLAY_TIP STATE_RESOLVED STATE_RRPRE STATE_RRPRE_SET \
-	STATE_ACTOR_ID STATE_ACTOR_NAME STATE_ACTOR_SET STATE_FLAG_SKIPS STATE_REPLAY STATE_SKIPPED STATE_SPAN STATE_SQUASH_GROUPS STATE_SQUASH_TARGET STATE_STAGEDTREE STATE_STOPS STATE_STOP_HEAD \
+	STATE_ACTOR_ID STATE_ACTOR_NAME STATE_ACTOR_SET STATE_FLAG_SKIPS STATE_REPLAY STATE_SKIPPED STATE_SPAN STATE_SQUASH_GROUPS STATE_SQUASH_TARGET STATE_STAGEDTREE STATE_STASH STATE_STOPS STATE_STOP_HEAD \
 	STATE_ABSORBED STATE_ANCHORED STATE_OFF_TREE STATE_TAKEIN_SEEN STATE_TARGET STATE_TARGETS STATE_TIP_REFUSED \
 	STATE_TODO_LEFT STATE_TREE STATE_UPSTREAM STATE_VERIFY_CMD STATE_VERIFY_FAILED \
 	STATE_VERIFY_RESULT STATE_VERIFY_SPAN STATE_WORKTREE STATE_WT_OURS STEP STRAY_ARR STRAY_OPT T TARGET TARGETS TEXT_APART \
@@ -107,7 +107,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	WHOLE_TREE WORKTREE_DIR WT_DEFAULT WT_HASH WT_OURS _ACTOR _ACTOR_ID _ACTOR_MAPPED _ACTOR_NAME _AT_PROMPT _BANNER_REPO \
 	_CALLER_ENV _CALLER_GCP _CALLER_GCP_SET _CAPTURE_DIR _CAPTURE_EXEC _CAPTURE_EXEC_ARGS \
 	_CAPTURE_PINS _CAPTURE_PIN_ARGS _CAPTURE_REWRITES _CLEANUP_HOOK _COLOR _CONFIG_ADOPTED \
-	_ALONE _AMBIGUOUS_CLEAR _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_HOLD _INDEX_LOCK_OWN _INDEX_PENDING _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ \
+	_ALONE _AMBIGUOUS_CLEAR _CANCELLED_PAUSE _DEFERRED_SIGNAL _DEPS_PATHS _DIM _EXPECT_PAUSE _FACTS _FACTS_OFF _FACT_ID _FACT_KEY _GIT_VERSION _HELD_SIGNAL _HOOK_RUN_PROBED _HUNKS_AT _IN_LANDED_STEP _IN_WRITE _INDEX_HOLD _INDEX_LOCK_OWN _INDEX_PENDING _INPUT_FLIPS _INPUT_WHOLE _JOURNAL_HELD _LANDED_INPUTS _LANDED_OWN _LANDED_PUTS _FOLD_READ _FOLD_STASH \
 	_LANDED_MOVE _LANDING _LAND_ALIKE _LAND_CAUGHT _LAND_FORK _LAND_FORK_HOW _LAND_GONE _LAND_HELD_FORM _LAND_OWN _LAST_ERROR _LITB _LOCK_MARK _JOURNALED_MOVE _MODE_STRAY_AT \
 	_ANCESTRY _ANCHORED _ANCHOR_INSERTS _INSERTED _MOVE_FLAGGED _MOVE_JOURNAL _MOVE_MARK _MOVE_RESYNCED _MOVE_SPARSE _MOVING_REF _NAMED_ALONE _NAP_PID _NARROWED _RENORM_FLAGGED _STEP_FILES _STEP_HELD _STEP_TTY _TRAILER_CODE _MERGE_AHEAD_OFF _MERGES _MERGE_FILE_IDS _MISS_FILES _MISS_VERDICTS _MSG_CC _MSG_CLEANUP _MSG_PATH _MSG_PIN _MSG_TYPED _OFF _ONTO_FORK_HINT _OTHERS_RESYNCED _UNDONE_LINE _ONTO_FORK _ONTO_FORK_GUESSED _ONTO_DUPS _PAD _PAUSE_AT_START _PT_RAW _RACE_LOST _REAL_EDITOR _USAGE_POINT _TYPED_KEEP _UNWIND_PATH \
 	_REBUILT_VIA_REPLAY _RED _REFLOG_TAG _REF_STORAGE _REPLAY_FLAGS _REPLAY_PROBED _RERERE_DIR _RERERE_FORGET_RUN _RERERE_OPTOUT \
@@ -604,7 +604,9 @@ typeset -A WHOLE_IDX
 # – a put's own too where its lines there conflict, changed further
 typeset -a _LANDED_OWN _LANDED_INPUTS _LANDED_PUTS
 # The checkout a fold of staged content re-synced, the tree it read and each path it folded
+# – and the stash as it stood before that read, `none` where there was none
 typeset -a _FOLD_READ
+typeset _FOLD_STASH=""
 # A fold's input form and the paths it put from outside, as `_FOLD_FORM` notes them
 typeset -a _FOLD_PATHS _FOLD_WORDS
 
@@ -6221,12 +6223,14 @@ _INDEX_PUT () {
 # Re-syncs a fold's paths to the new tip where their entries still hold what the fold read,
 # or what the pre-fold tip has, and names any staged anew meanwhile, which keep their staging
 _RESYNC_FOLDED () {
-	# Args: <checkout> <tree the fold read> <pre-fold tip> <path>...
+	# Args: <checkout> <tree the fold read> <pre-fold tip>
+	#       <stash before that read, empty where unknown> <path>...
 	[ -n "$_IN_LANDED_STEP" ] || { _LANDED_STEP "$0" "$@"; return; }
 	local CO=$1 TREE=$2 OLD=$3 P
 	local -a PAIRS KEPT LOCKED
 	local -A TREE_ENT AT_OLD
-	shift 3
+	_FOLD_STASH=$4
+	shift 4
 	# Read by the sync, which merges what the replay changed past it into each file
 	_FOLD_READ=("$CO" "$TREE" "$@")
 	_TREE_ENTRIES "$OLD" "$@"
@@ -6260,39 +6264,91 @@ _RESYNC_FOLDED () {
 # Brings into <checkout>'s files what a fold's replay changed in those it folded as staged
 # – a landing above its target, say – by the sync, which merges each from what the fold
 # read, where any differs so at <new> – where the sync can't run, naming each file's merge
+# • One put back to what <old> has meanwhile, file and entry, is the caller's, kept and named
+#   – but where a stash made since the fold read it holds it as read: the stash's own reset,
+#   which leaves nothing of the caller's in the file, so it takes what landed
 _SYNC_FOLDED () {
-	# Args: <checkout> <old tip> <new tip> – reads `_FOLD_READ`
+	# Args: <checkout> <old tip> <new tip> – reads `_FOLD_READ` and `_FOLD_STASH`
 	[ -n "$_IN_LANDED_STEP" ] || { _LANDED_STEP "$0" "$@"; return; }
-	local CO=$1 P
-	local -a GO
-	local -A TREE_ENT AT_NEW
+	local CO=$1 P S GD CARRY_TMP SYMLINKS
+	local -a GO BACK TAKEN
+	local -A TREE_ENT AT_NEW AT_OLD READ IDX_ENT STASHED
 	[ -n "${_FOLD_READ[1]}" ] && [ "${_FOLD_READ[1]}" -ef "$CO" ] && (( ${#_FOLD_READ} > 2 )) || return 0
+	_TREE_ENTRIES "$2" "${(@)_FOLD_READ[3,-1]}"
+	AT_OLD=("${(@kv)TREE_ENT}")
 	_TREE_ENTRIES "$3" "${(@)_FOLD_READ[3,-1]}"
 	AT_NEW=("${(@kv)TREE_ENT}")
-	TREE_ENT=()
 	_TREE_ENTRIES "${_FOLD_READ[2]}" "${(@)_FOLD_READ[3,-1]}"
+	READ=("${(@kv)TREE_ENT}")
+	_INDEX_ENTRIES "$CO" "" "${(@)_FOLD_READ[3,-1]}"
+	# Put back – its entry re-synced since, its file, or its absence, what <old> has
 	for P in "${(@)_FOLD_READ[3,-1]}"; do
-		[[ "${TREE_ENT[$P]% *}" == 100(644|755) && "${AT_NEW[$P]% *}" == 100(644|755) ]] && \
-			[ "${TREE_ENT[$P]#* }" != "${AT_NEW[$P]#* }" ] && [ -f "$CO/$P" ] && [ ! -L "$CO/$P" ] && \
+		[ "${READ[$P]}" != "${AT_OLD[$P]}" ] && [ "${AT_NEW[$P]#* }" != "${AT_OLD[$P]#* }" ] && \
+			[ "${IDX_ENT[$P]}" = "${AT_NEW[$P]}" ] || continue
+		if [ -n "${AT_OLD[$P]}" ]; then
+			[ "$(_WORKTREE_HASH "$CO" "$P" 2>/dev/null)" = "${AT_OLD[$P]#* }" ] && BACK+=("$P")
+		elif [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
+			BACK+=("$P")
+		fi
+	done
+	# Each stash made since the read, newest first, on <old>, its index commit holding the path as read
+	# – none known where the read left no record, as an older build's pause
+	if (( ${#BACK} )) && [ -n "$_FOLD_STASH" ]; then
+		for S in ${(f)"$(git -C "$CO" rev-list -g refs/stash 2>/dev/null)"}; do
+			[ "$S" = "$_FOLD_STASH" ] && break
+			[ "$(git -C "$CO" rev-parse -q --verify "$S^1" 2>/dev/null)" = "$2" ] || continue
+			_TREE_ENTRIES "$S^2" "${BACK[@]}"
+			for P in "${BACK[@]}"; do [ "${TREE_ENT[$P]}" = "${READ[$P]}" ] && STASHED[$P]=1; done
+		done
+	fi
+	# Written only where the sync would run, the checkout on <new> still, over the file as read
+	if (( ${#STASHED} )) && _SYNCS_CHECKOUT "$CO" && [ "$(git -C "$CO" rev-parse -q --verify HEAD 2>/dev/null)" = "$3" ]; then
+		_FACT GD -C "$CO" rev-parse --absolute-git-dir 2>/dev/null
+		CARRY_TMP="$GD/git-edit-fold.$$"
+		_TEMP_FILES+=("$CARRY_TMP")
+		SYMLINKS=$(git -C "$CO" config --bool core.symlinks 2>/dev/null)
+		for P in "${BACK[@]}"; do
+			(( ${+STASHED[$P]} )) && _CARRY_TAKE "$CO" "$P" "${AT_NEW[$P]}" "${AT_OLD[$P]:+${AT_OLD[$P]#* }}" && TAKEN+=("$P")
+		done
+		BACK=("${(@)BACK:|TAKEN}")
+		(( ${#TAKEN} )) && PRINT_TEXT "Stashed meanwhile, put back to the pre-fold content – now as they landed, the stash still holding what you folded: %s" 32 "$(_ALL_PATHS "${TAKEN[@]}")"
+	fi
+	for P in "${(@)_FOLD_READ[3,-1]}"; do
+		[[ "${READ[$P]% *}" == 100(644|755) && "${AT_NEW[$P]% *}" == 100(644|755) ]] && \
+			[ "${READ[$P]#* }" != "${AT_NEW[$P]#* }" ] && [ -f "$CO/$P" ] && [ ! -L "$CO/$P" ] && \
 			! git -C "$CO" cat-file --filters "$3:$P" 2>/dev/null | cmp -s - "$CO/$P" && GO+=("$P")
 	done
-	(( ${#GO} )) || return 0
-	if _SYNCS_CHECKOUT "$CO"; then
+	if (( ! ${#GO} )); then
+		:
+	elif _SYNCS_CHECKOUT "$CO"; then
 		_SYNC_CHECKOUT "$CO" "$2" "$3"
-		return 0
+	else
+		_TODO_ADD "the merge of $(_ALL_PATHS "${GO[@]}")" "%s" 33 \
+			"Files you folded lack what the replay changed in them since, as $_SYNC_WHY – merge it in once it can run:"
+		local -a CHANGED
+		local -A NOT_BROUGHT
+		for P in "${GO[@]}"; do
+			_MERGE_CMD "${_FOLD_READ[2]}" "$3" "$P" "$P" "$P"
+			_TODO_CMD "$REPLY"
+			NOT_BROUGHT[$P]=${_FOLD_READ[2]}
+		done
+		# Each recorded on what the fold read, as that merge reads it
+		# – the landings guard and `--status` naming it till then
+		_UNBROUGHT_NOTE "$CO" "$2" "$3"
 	fi
-	_TODO_ADD "the merge of $(_ALL_PATHS "${GO[@]}")" "%s" 33 \
-		"Files you folded lack what the replay changed in them since, as $_SYNC_WHY – merge it in once it can run:"
-	local -a CHANGED
-	local -A NOT_BROUGHT
-	for P in "${GO[@]}"; do
-		_MERGE_CMD "${_FOLD_READ[2]}" "$3" "$P" "$P" "$P"
-		_TODO_CMD "$REPLY"
-		NOT_BROUGHT[$P]=${_FOLD_READ[2]}
+	# Named as they stand once the sync is done, the carry offered bringing them along
+	TAKEN=()
+	for P in "${BACK[@]}"; do
+		if [ -n "${AT_OLD[$P]}" ]; then
+			[ "$(_WORKTREE_HASH "$CO" "$P" 2>/dev/null)" = "${AT_OLD[$P]#* }" ] && TAKEN+=("$P")
+		elif [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
+			TAKEN+=("$P")
+		fi
 	done
-	# Each recorded on what the fold read, as that merge reads it
-	# – the landings guard and `--status` naming it till then
-	_UNBROUGHT_NOTE "$CO" "$2" "$3"
+	if (( ${#TAKEN} )); then
+		_CARRY_CMD "$CO" "$2"
+		PRINT_TEXT "Put back to the pre-fold content meanwhile, file and index – kept so, as changes taking back what landed: %s – bring them along with: %s" 33 "$(_ALL_PATHS "${TAKEN[@]}")" "$REPLY"
+	fi
 	return 0
 }
 
@@ -15988,6 +16044,9 @@ GIT_AMEND_INTO () {
 	# Commits above the target pre-op – locates the amended commit in the
 	# rebased chain afterwards (`NEW_HEAD~DEPTH`), for the completion summary
 	local DEPTH=$(git rev-list --count "$TARGET_FULL..HEAD")
+	# The stash as it stands before that read – one made past it put back what the fold read
+	local FOLD_STASH=$(git rev-parse -q --verify refs/stash 2>/dev/null)
+	FOLD_STASH=${FOLD_STASH:-none}
 	# What the fold carries, read once – every check below and the fold itself read this tree, so
 	# staging changed meanwhile by a peer can't pass the checks as one tree and land as another
 	_FOLD_TREE "$ORIG_HEAD"
@@ -16269,6 +16328,7 @@ SEQEOF
 			"depth=$DEPTH" \
 			"rebasebase=$REBASE_BASE" \
 			"stagedtree=$STAGED_TREE" \
+			"stash=$FOLD_STASH" \
 			"maindir=$MAIN_DIR" \
 			"files=$(_STATE_LIST_TABS "${STAGED_PATHS[@]}")" \
 			"pathspecs=$(_STATE_LIST_TABS "${AMEND_PATHSPECS[@]}")" \
@@ -16325,6 +16385,7 @@ SEQEOF
 			"depth=$DEPTH" \
 			"rebasebase=$REBASE_BASE" \
 			"stagedtree=$STAGED_TREE" \
+			"stash=$FOLD_STASH" \
 			"maindir=$MAIN_DIR" \
 			"files=$(_STATE_LIST_TABS "${STAGED_PATHS[@]}")" \
 			"pathspecs=$(_STATE_LIST_TABS "${AMEND_PATHSPECS[@]}")" \
@@ -16357,7 +16418,7 @@ SEQEOF
 	# being history now – path-scoped, so anything a parallel session staged meanwhile keeps
 	# its staged state where a whole-index reset would wipe it
 	# A `--tree` fold staged nothing, so the summary reconciles its entries like any other rewrite's
-	[ -z "$AMEND_TREE" ] && _RESYNC_FOLDED "$MAIN_DIR" "$STAGED_TREE" "$ORIG_HEAD" "${STAGED_PATHS[@]}"
+	[ -z "$AMEND_TREE" ] && _RESYNC_FOLDED "$MAIN_DIR" "$STAGED_TREE" "$ORIG_HEAD" "$FOLD_STASH" "${STAGED_PATHS[@]}"
 
 	_PRINT_AMENDED_SUMMARY "$NEW_HEAD" "$DEPTH" "$STAGED_FILES" "$MAIN_DIR" "$REBASE_BASE" "$ORIG_HEAD" "$STAGED_TREE" ""
 
@@ -19010,7 +19071,7 @@ _AMEND_INTO_SNAPSHOT () {
 	STATE_BRANCH=$REF
 	STATE_MAINDIR=$MAIN_DIR
 	STATE_DEPTH=$DEPTH
-	STATE_STAGEDTREE=$STAGED_TREE
+	STATE_STAGEDTREE=$STAGED_TREE STATE_STASH=$FOLD_STASH
 	# As a pause carries them, quoted
 	STATE_FILES=$(_STATE_LIST "${STAGED_PATHS[@]}")
 	STATE_PATHSPECS=$(_STATE_LIST "${AMEND_PATHSPECS[@]}")
@@ -19215,6 +19276,7 @@ _SNAPSHOT_SAVE_STATE () {
 		"depth=$STATE_DEPTH" \
 		"rebasebase=$STATE_REBASEBASE" \
 		"stagedtree=$STATE_STAGEDTREE" \
+		"stash=$STATE_STASH" \
 		"fold=$STATE_FOLD" \
 		"maindir=$STATE_MAINDIR" \
 		"files=$(_STATE_LIST_TABS "${(@Q)${(z)STATE_FILES}}")" \
@@ -19288,7 +19350,7 @@ _SNAPSHOT_RUN () {
 	# The folded paths' index entries follow the new tip, as a replayed fold's do – a `--tree`
 	# fold staged nothing, so the summary reconciles its entries like any other rewrite's
 	AMEND_TREE=$STATE_TREE
-	[ -z "$AMEND_TREE" ] && [ -n "$STATE_FILES" ] && _RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$STATE_ORIG_HEAD" "${(@Q)${(z)STATE_FILES}}"
+	[ -z "$AMEND_TREE" ] && [ -n "$STATE_FILES" ] && _RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$STATE_ORIG_HEAD" "$STATE_STASH" "${(@Q)${(z)STATE_FILES}}"
 	[ -n "$STATE_PATHSPECS" ] && AMEND_PATHSPECS=("${(@Q)${(z)STATE_PATHSPECS}}")
 	_PRINT_AMENDED_SUMMARY "$NEW_HEAD" "$STATE_DEPTH" "${STATE_FILES:+$(_SOME_PATHS -q "${(@Q)${(z)STATE_FILES}}")}" "$STATE_MAINDIR" "$STATE_REBASEBASE" "$STATE_ORIG_HEAD" "$STATE_STAGEDTREE" "${_SNAPSHOT_RESOLVED_TREES:+resolved}"
 	[ -n "$_STATE_OWNED" ] && _CLEAR_STATE
@@ -23953,6 +24015,7 @@ _LOAD_STATE () {
 	STATE_DEPTH=""
 	STATE_REBASEBASE=""
 	STATE_STAGEDTREE=""
+	STATE_STASH=""
 	STATE_FOLD=""
 	STATE_MAINDIR=""
 	STATE_FILES=""
@@ -24023,6 +24086,7 @@ _LOAD_STATE () {
 			depth)           STATE_DEPTH=$VAL ;;
 			rebasebase)      STATE_REBASEBASE=$VAL ;;
 			stagedtree)      STATE_STAGEDTREE=$VAL ;;
+			stash)           STATE_STASH=$VAL ;;
 			fold)            STATE_FOLD=$VAL ;;
 			maindir)         STATE_MAINDIR=$VAL ;;
 			# Lists held quoted, as `_STATE_LIST` writes them
@@ -26648,7 +26712,7 @@ _CONTINUE_AMEND_INTO () {
 		if [ -n "$STATE_FILES" ]; then
 			local -a SYNC_PATHS
 			SYNC_PATHS=("${(@Q)${(z)STATE_FILES}}")
-			_RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$GUARD" "${SYNC_PATHS[@]}"
+			_RESYNC_FOLDED "$STATE_MAINDIR" "$STATE_STAGEDTREE" "$GUARD" "$STATE_STASH" "${SYNC_PATHS[@]}"
 		else
 			_LANDED_RUN git -C "$STATE_MAINDIR" read-tree --reset "$NEW_HEAD" 2>/dev/null
 		fi

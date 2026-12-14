@@ -2681,6 +2681,15 @@ landed, nothing offered. Only what the commit's hooks or a fold's replay made
 of it, and a landing the checkout never took, merge in. A replay's change
 that conflicts writes nothing, named with its merge.
 .PP
+A file folded as staged that went back to the pre\-fold content before the
+fold landed, file and index entry alike, stays so, its entry taking what
+landed, named with the
+.B \-\-carry
+that brings it along \(em but where a
+.B "git stash"
+made since the fold read it holds it as folded, the stash's own reset put it
+back, and it takes what landed, the checkout clean for the stash to apply.
+.PP
 An untracked or ignored file standing where a file lands stays, the index
 taking what landed, so it shows as a change to that. A directory there, or a
 symlink or a file of the caller's where a directory goes, stays too, named,
