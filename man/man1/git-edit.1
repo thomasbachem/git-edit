@@ -1162,7 +1162,9 @@ lands its result. The repo's hooks run on it whatever
 .B \-\-no\-verify
 says, which skips
 .B edit.verifyCmd
-alone. The branch moves only from the tip the files were composed on, and
+alone. A commit git refuses names the hook set up to refuse it, where git's
+exit status is a hook's 1, and git itself otherwise \(em a failed signature,
+say. The branch moves only from the tip the files were composed on, and
 the journal and reflog name the caller.
 .IP
 A file\-mode change refuses unless

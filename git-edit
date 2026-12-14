@@ -12789,12 +12789,20 @@ GIT_EXEC () {
 			PRINT_ERR "Command exited with status $STATUS$RAN – this run applied nothing, though $MOVED_NOTE"
 		elif [ -n "$EXEC_LABEL" ]; then
 			# `--commit` runs no command of the caller's – its commit is what refused, a hook's doing
+			# where one is set up and the status is a hook's, else git's own, a signing failure say
 			# – the remedies in the error itself, which a caller reading the trailer alone still sees
-			local HOOK_WHY=""
-			[ -z "$(git config --get-all edit.worktreeLink 2>/dev/null)" ] && [ -z "$GIT_EDIT_WORKTREE_LINK" ] && \
-				HOOK_WHY+=" – nothing is linked into its worktree, where a hook needing gitignored files fails on that alone – GIT_EDIT_WORKTREE_LINK=node_modules links them for a run, edit.worktreeLink for good"
-			(( ${#OPT_NO_VERIFY} )) && HOOK_WHY+=" – --no-verify skips edit.verifyCmd, never the repository's hooks"
-			PRINT_ERR "The commit was refused (exit $STATUS) – a hook of the repository's, most often – so nothing landed$HOOK_WHY"
+			local -a HOOKS=(${(f)"$(_COMMIT_REFUSERS $STATUS)"})
+			if (( ${#HOOKS} )); then
+				local HOOK_WHY=""
+				[ -z "$(git config --get-all edit.worktreeLink 2>/dev/null)" ] && [ -z "$GIT_EDIT_WORKTREE_LINK" ] && \
+					HOOK_WHY+=" – nothing is linked into its worktree, where a hook needing gitignored files fails on that alone – GIT_EDIT_WORKTREE_LINK=node_modules links them for a run, edit.worktreeLink for good"
+				(( ${#OPT_NO_VERIFY} )) && HOOK_WHY+=" – --no-verify skips edit.verifyCmd, never the repository's hooks"
+				PRINT_ERR "The commit was refused (exit $STATUS) – by its ${(j: or :)HOOKS} hook, most likely – so nothing landed$HOOK_WHY"
+			elif [ $STATUS -eq 1 ]; then
+				PRINT_ERR "The commit was refused (exit $STATUS) – by git itself, as no commit hook is set up, its error above saying why – so nothing landed"
+			else
+				PRINT_ERR "The commit was refused (exit $STATUS) – by git itself, as a hook's refusal exits 1, its error above saying why – so nothing landed"
+			fi
 		else
 			PRINT_ERR "Command exited with status $STATUS$RAN – leaving original branch unchanged"
 		fi
@@ -15765,6 +15773,21 @@ _GUARD_STAGED_FOLD () {
 _COMMIT_WHOLE_TREE () {
 	# Args: <tree> <message file>
 	git read-tree --reset -u "$1" && git commit -q --cleanup=whitespace -F "$2"
+}
+
+# Prints the hooks that can have refused that commit with <status>, a line each – a file or one
+# defined in config – as git fails a commit its hook refuses with 1, any other status its own
+_COMMIT_REFUSERS () {
+	# Args: <exit status>
+	[ "$1" = 1 ] || return 0
+	local N H EVENTS=$(git config --get-regexp '^hook\..*\.event$' 2>/dev/null)
+	for N in pre-commit prepare-commit-msg commit-msg; do
+		H=$(git rev-parse --path-format=absolute --git-path "hooks/$N" 2>/dev/null)
+		if { [ -n "$H" ] && [ -f "$H" ] && [ -x "$H" ]; } || \
+		   print -r -- "$EVENTS" | LC_ALL=C awk -v e="$N" '$2 == e { f = 1 } END { exit !f }'; then
+			print -r -- "$N"
+		fi
+	done
 }
 
 # Commits whole files at the tip – composed apart from the shared index and guarded, then landed
