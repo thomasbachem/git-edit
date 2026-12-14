@@ -3454,7 +3454,8 @@ git\-edit before 1.8.0, which marks nothing and re\-synced its own.
 The index lock a run takes for its re\-sync and sync names it by pid and start
 time, as the journal's does, so one a killed run left is broken by the next run
 that meets it once that run is gone \(em never one naming no holder, as git or
-another tool takes it, however old.
+another tool takes it, however old, nor one taken in its place while the break
+was under way, each of its checks asking for that mark.
 .SH CONFIGURATION
 .TP
 .B edit.worktreeLink
