@@ -41,6 +41,21 @@ export PATH="$PATH:/your/path/to/git-edit"
 
 Either way `man git-edit` works right away. Needs `zsh` and `git` 2.31 or later – `--snapshot` needs 2.40, and `git replay` (2.44+) rebuilds linear spans in one pass where it exists, never required.
 
+## Telling your agent to use it
+
+An agent reaches for `git edit` only once its instructions say so – add this to them, in `CLAUDE.md`, `AGENTS.md` or wherever yours reads from:
+
+```markdown
+With `GIT_EDIT_ACTOR` set to your session's id (many agents give it theirs), commit through
+`git edit --commit --text "…" -- <paths>` – or, where another session has uncommitted lines
+in the same file, through `--edits` with the replacements you made, files wholly yours still
+after `--` – and for any history-rewriting git command reach for `git edit` – for one it
+doesn't cover, `git edit --exec -- …` – so it can't disturb another session's working tree
+or take back what one landed.
+```
+
+The label is what tells one session's landings from another's – unlabeled, every unlabeled run counts as yours. Claude Code, Codex, Copilot CLI, opencode, Qwen Code, Antigravity, Pi, Hermes Agent, goose, `cursor-agent`, Amp, Kiro, CodeBuddy and Muse Code give each command they run their session's id, which git-edit takes with no setup. For any other agent, export a per-session id as `GIT_EDIT_ACTOR` in the environment it runs commands in.
+
 ## The modes
 
 `git edit -h` prints the full flag reference, `man git-edit` the details behind each of these.
@@ -235,11 +250,9 @@ git -C <worktree> add <file>
 git edit --continue                          # dispatch on the fresh trailer, cascades repeat the loop
 ```
 
-**Every move is attributed.** Each reflog entry names the operation and, where `GIT_EDIT_ACTOR` holds a label such as an agent session's id, ends with ` [<label>]`. Unset, it takes the session id the calling agent gives each command it runs, where it gives one – Claude Code, Codex, Copilot CLI, opencode, Qwen Code, Antigravity, goose, `cursor-agent`, Amp and Kiro do – so their parallel sessions stay apart with no setup. Set it empty to run unlabeled. The undo journal keeps it too, so a labeled caller's `--undo` refuses another label's run unless `--allow-other-actor` says it is meant. A run cut short – signaled or killed after its branch moved – is journaled all the same, by itself or the next run.
+**Every move is attributed.** Each reflog entry names the operation and, where `GIT_EDIT_ACTOR` holds a label such as an agent session's id, ends with ` [<label>]`. Unset, it takes the session id the calling agent gives each command it runs, where it gives one – the agents *Telling your agent to use it* names do – so their parallel sessions stay apart with no setup. Set it empty to run unlabeled. The undo journal keeps it too, so a labeled caller's `--undo` refuses another label's run unless `--allow-other-actor` says it is meant. A run cut short – signaled or killed after its branch moved – is journaled all the same, by itself or the next run.
 
 Look a flag up with `git edit -h <flag>` – one entry of the man page, as plain text, a long one opening with its usage lines – rather than grepping `--help`. `man git-edit` carries the rest under SCRIPTING: the pause states in full, what `rerere` replays into a later conflict, and the snapshot-map recipe for a mechanical change across many commits, which belongs in a single `--exec` rather than in one fold per commit.
-
-Worth putting in an agent's own instructions verbatim: *with `GIT_EDIT_ACTOR` set to your session's id (many agents give it theirs), commit through `git edit --commit --text "…" -- <paths>` – or, where another session has uncommitted lines in the same file, through `--edits` with the replacements you made, files wholly yours still after `--` – and for any history-rewriting git command reach for `git edit` – for one it doesn't cover, `git edit --exec -- …` – so it can't disturb another session's working tree or take back what one landed.* The label is what tells another session's landing from your own – unlabeled, every unlabeled run counts as yours.
 
 ## Flags and standalone commands
 
