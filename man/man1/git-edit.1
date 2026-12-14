@@ -3387,7 +3387,8 @@ once it is through \(em with a trailer naming the move \(em
 \(em that
 .B "git edit \-\-undo"
 takes back. First it re\-syncs the index alone for the entries the move
-stranded, as its landing would have, and the trailer names them; where the index is locked, it names
+stranded, as its landing would have, in each checkout of a branch checked out
+twice too, and the trailer names them; where an index is locked, it names
 the guarded
 .B "git diff\-index \-\-cached \-\-exit\-code"
 and
@@ -3423,7 +3424,8 @@ included, journals it from there \(em under the label and caller its reflog
 message names, so
 .B \-\-undo
 takes it back and the whole\-file guards weigh it \(em and re\-syncs the index
-entries it stranded, saying so in one line. It does so only where no other
+entries it stranded, in each checkout of the branch, the index lock the dead
+run left there broken, saying so in one line. It does so only where no other
 run holds the journal's lock, never waiting for one, never for an
 .B undo
 move, which

@@ -880,8 +880,8 @@ _ON_TERMINATION () {
 		# A further signal is ignored from here, as the exit trap ignores one
 		trap '' HUP INT TERM
 		# The index lock a step of its own held goes first – stopped there, it writes nothing more
-		# – one held across the move too, its copy dropped, re-synced again below
-		_INDEX_HOLD_END
+		# – one held across the move too, its copy put in place, as the ref moved, in each checkout
+		_INDEX_HOLD_END moved
 		[ -n "$_INDEX_LOCK_OWN" ] && _UNLOCK_INDEX "$_INDEX_LOCK_OWN"
 		# Owed still where a locked index kept entries – by this run, the next taking it on once gone
 		local -i KEPT_LOCKED=0
@@ -3307,23 +3307,51 @@ _RECORD_REF_MOVE () {
 	_PRINT_LOST_SIGNATURES "$2" "$3"
 }
 
-# Re-syncs the index entries a move from <old> to <new> stranded in <ref>'s
-# checkout, the index alone, putting into `REPLY` what a stop's one line says of it
-# – the entries re-synced, and the guarded step for those a locked index kept, failing then
+# Re-syncs the index entries a move from <old> to <new> stranded in each checkout of <ref>, the
+# index alone – a dead run's lock there broken first – putting into `REPLY` what a stop's one line
+# says of it: the entries re-synced, the guarded step for those a locked index kept, failing then
 _RESYNC_STRANDED_NOTE () {
-	# Args: <ref> <old> <new> – reads the caller's `WHOLE_IDX`
-	local CO NOTE
-	local -a RESYNCED LEFT_ALONE LOCKED
+	# Args: <ref> <old> <new> – reads the caller's `WHOLE_IDX`, for <ref>'s checkout alone
+	local CO O NOTE
+	local -i KEPT=0
+	local -a RESYNCED LEFT_ALONE LOCKED OTHERS
 	REPLY=""
 	CO=$(_BRANCH_CHECKOUT "$1") && [ -d "$CO" ] || return 0
+	_DEAD_INDEX_LOCK_BREAK "$CO"
 	_RESYNC_STRANDED_ENTRIES "$CO" "$2" "$3"
 	(( ${#RESYNCED} )) && NOTE=" – index entries re-synced to it: $(_SOME_PATHS -q "${RESYNCED[@]}")"
 	if (( ${#LOCKED} )); then
+		KEPT=1
 		_AT_TOP "$CO"
 		NOTE+=" – index locked, so still staged as before it: $(_SOME_PATHS -q "${LOCKED[@]}") – once it is free, re-sync each still so: $REPLY$(_PATHS_CMD "git diff-index --cached --exit-code --name-only ${2:0:12}" "${LOCKED[@]}") && $(_PATHS_CMD "git restore --staged" "${LOCKED[@]}")"
 	fi
+	# Each other checkout of a branch checked out twice likewise
+	# – a peer's commit there takes in a staged revert too – nothing there taken whole by this run
+	local -A WHOLE_IDX
+	_OTHER_CHECKOUTS "$1" "$CO"
+	OTHERS=("${reply[@]}")
+	for O in "${OTHERS[@]}"; do
+		[ -d "$O" ] || continue
+		_DEAD_INDEX_LOCK_BREAK "$O"
+		_RESYNC_STRANDED_ENTRIES "$O" "$2" "$3"
+		(( ${#RESYNCED} )) && NOTE+=" – also checked out at $O, index entries re-synced there: $(_SOME_PATHS -q "${RESYNCED[@]}")"
+		if (( ${#LOCKED} )); then
+			KEPT=1
+			_AT_TOP "$O"
+			NOTE+=" – also checked out at $O, index locked, so still staged as before it: $(_SOME_PATHS -q "${LOCKED[@]}") – once it is free, re-sync each still so: $REPLY$(_PATHS_CMD "git diff-index --cached --exit-code --name-only ${2:0:12}" "${LOCKED[@]}") && $(_PATHS_CMD "git restore --staged" "${LOCKED[@]}")"
+		fi
+	done
 	REPLY=$NOTE
-	(( ! ${#LOCKED} ))
+	(( ! KEPT ))
+}
+
+# Breaks the index lock of <checkout> where a run that is gone left it, as `_INDEX_LOCK_BREAK` does
+_DEAD_INDEX_LOCK_BREAK () {
+	# Args: <checkout>
+	local IDX
+	_FACT IDX -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null && [ -n "$IDX" ] && [ -e "$IDX.lock" ] || return 0
+	_INDEX_LOCK_BREAK "$IDX.lock"
+	return 0
 }
 
 # Puts into `REPLY` the file in the git dir of <ref>'s checkout naming the last
@@ -5819,6 +5847,20 @@ _BRANCH_CHECKOUT () {
 	print -r -- "${FOUND[1]}"
 }
 
+# Puts into `reply` each checkout of <ref> but <checkout> – a branch checked out twice
+_OTHER_CHECKOUTS () {
+	# Args: <ref> <checkout>
+	local LINE WT=""
+	reply=()
+	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
+		case $LINE in
+			"worktree "*) WT=${LINE#worktree } ;;
+			"branch $1") [ "$WT" = "$2" ] || reply+=("$WT") ;;
+		esac
+	done
+	return 0
+}
+
 # Re-syncs the stranded index entries of every other checkout holding <ref> – a branch checked out
 # twice (`git worktree add -f`) – and names them, its files left as they are, once per move
 _RESYNC_OTHER_CHECKOUTS () {
@@ -5828,29 +5870,17 @@ _RESYNC_OTHER_CHECKOUTS () {
 	_OTHERS_RESYNCED="$1 $2 $3"
 	# Read again where a signal cut it short – read empty, the caller's checkout would count as another
 	_LANDED_OUT _BRANCH_CHECKOUT "$1"
-	local PRIMARY=$REPLY LINE WT="" O FORMER=pre-rewrite
-	local -a OTHERS RESYNCED LEFT_ALONE LOCKED HELD
+	local PRIMARY=$REPLY O FORMER=pre-rewrite
+	local -a OTHERS RESYNCED LEFT_ALONE LOCKED
 	# Commits only added on top rewrote nothing
 	_IS_ANCESTOR "$2" "$3" && FORMER=previous
 	# Nothing there was taken whole by this run
 	local -A WHOLE_IDX
-	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
-		case $LINE in
-			"worktree "*) WT=${LINE#worktree } ;;
-			"branch $1") [ "$WT" = "$PRIMARY" ] || OTHERS+=("$WT") ;;
-		esac
-	done
+	_OTHER_CHECKOUTS "$1" "$PRIMARY"
+	OTHERS=("${reply[@]}")
 	for O in "${OTHERS[@]}"; do
 		[ -d "$O" ] || continue
 		_RESYNC_STRANDED_ENTRIES "$O" "$2" "$3"
-		# With those the move's hold re-synced there as it landed
-		HELD=("${(@0)_ALSO_RESYNCED[$O]}")
-		if (( ${#HELD} > 2 )) && [ "${HELD[1]}" = "$2" ] && [ "${HELD[2]}" = "$3" ]; then
-			HELD=("${(@)HELD[3,-1]}")
-			RESYNCED=("${(@u)HELD}" "${(@)RESYNCED:|HELD}")
-			HELD=(${(0)_ALSO_SPARSE[$O]})
-			RESET_SPARSE=("${(@u)HELD}" "${(@)RESET_SPARSE:|HELD}")
-		fi
 		# Its mark kept at or below <old>, and each file left other than what landed recorded there, so
 		# the guard reading that checkout's record refuses a commit there taking the landing back
 		_BROUGHT_HOLD "$O" "$2"
@@ -6343,6 +6373,8 @@ _INDEX_LOCK_BREAK () {
 	local HOLDER="" REPLY
 	{ HOLDER=$(<"$1") } 2>/dev/null
 	[[ "$HOLDER" == <->' '?* && "$HOLDER" != *$'\n'* ]] && _HOLDER_GONE "$HOLDER" || return 1
+	# Its copy of the index too, while the lock still names it – no live run makes one under it
+	{ [ "$(<"$1")" = "$HOLDER" ] && rm -f "${1%.lock}.git-edit.${HOLDER%% *}"; } 2>/dev/null
 	_LOCK_BREAK "$1" && [ ! -e "$1" ]
 }
 
@@ -6665,10 +6697,19 @@ _RESYNC_STRANDED_ENTRIES () {
 	# named as such rather than as differing, since they do not
 	_RESET_IF_STAGED_AS "$CO" "${PAIRS[@]}"
 	RESYNCED=("${RESET_DONE[@]}"); LOCKED=("${RESET_LOCKED[@]}"); LEFT_ALONE+=("${RESET_KEPT[@]}")
-	# With those the move itself re-synced as it landed
+	# With those the move itself re-synced as it landed – there or in another checkout of the branch
+	local -a HELD
 	if _MOVE_RESYNCED_IN "$CO" "$OLD" "$NEW"; then
 		RESYNCED=("${(@u)reply}" "${(@)RESYNCED:|reply}")
 		RESET_SPARSE=("${(@u)_MOVE_SPARSE}" "${(@)RESET_SPARSE:|_MOVE_SPARSE}")
+	elif (( ${+_ALSO_RESYNCED[$CO]} )); then
+		HELD=("${(@0)_ALSO_RESYNCED[$CO]}")
+		if (( ${#HELD} > 2 )) && [ "${HELD[1]}" = "$OLD" ] && [ "${HELD[2]}" = "$NEW" ]; then
+			HELD=("${(@)HELD[3,-1]}")
+			RESYNCED=("${(@u)HELD}" "${(@)RESYNCED:|HELD}")
+			HELD=(${(0)_ALSO_SPARSE[$CO]})
+			RESET_SPARSE=("${(@u)HELD}" "${(@)RESET_SPARSE:|HELD}")
+		fi
 	fi
 	return 0
 }
@@ -6692,7 +6733,7 @@ _MOVE_RESYNCED_IN () {
 #   each entry still locked – as no peer commits while another holds it
 _INDEX_HOLD_TAKE () {
 	# Args: <ref> <old> <new>
-	local CO IDX RESET_FROM=$3 LINE WT="" O
+	local CO IDX RESET_FROM=$3 O
 	local -a RESYNCED LEFT_ALONE LOCKED OTHERS
 	_MOVE_RESYNCED=() _MOVE_SPARSE=() _MOVE_FLAGGED=() _ALSO_RESYNCED=() _ALSO_SPARSE=()
 	CO=$(_BRANCH_CHECKOUT "$1") && [ -d "$CO" ] || return 0
@@ -6708,12 +6749,8 @@ _INDEX_HOLD_TAKE () {
 	# Each other checkout of a branch checked out twice likewise, its lock taken after
 	# – a peer's commit there would take in a staged revert too – deadlocking no other
 	# run, as none takes two index locks but under the journal's lock this run holds
-	for LINE in "${(@f)$(_WORKTREE_LIST)}"; do
-		case $LINE in
-			"worktree "*) WT=${LINE#worktree } ;;
-			"branch $1") [ "$WT" = "$CO" ] || OTHERS+=("$WT") ;;
-		esac
-	done
+	_OTHER_CHECKOUTS "$1" "$CO"
+	OTHERS=("${reply[@]}")
 	for O in "${OTHERS[@]}"; do
 		_INDEX_HOLD_OTHER "$O" "$2" "$3"
 	done
