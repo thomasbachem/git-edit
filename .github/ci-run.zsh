@@ -10,15 +10,15 @@ B=ci/${2:-${C:0:12}}
 git cat-file -e "${C}:.github/workflows/selftest.yml" 2>/dev/null || { print -r -- "ci-run: ${C:0:12} has no workflow"; exit 2 }
 # GitHub's offer of a pull request for the new branch printed only where the push fails
 OUT=$(git push -q "$URL" "${C}:refs/heads/${B}" 2>&1) || { print -r -- "$OUT"; exit 2 }
-# The run that push started, listed a few seconds late
-for I in {1..36}; do
+# The run that push started, listed seconds late – at times minutes, so waited up to 10
+for I in {1..120}; do
 	ID=$(gh run list --repo "$REPO" --branch "$B" --workflow selftest.yml --json databaseId,headSha \
 		--jq ".[] | select(.headSha == \"${C}\") | .databaseId" 2>/dev/null | head -1)
 	[ -n "$ID" ] && break
 	sleep 5
 done
 if [ -z "$ID" ]; then
-	print -r -- "ci-run: no run started for $B"
+	print -r -- "ci-run: no run started for $B within 10 min"
 	git push -q "$URL" --delete "$B"
 	exit 2
 fi
