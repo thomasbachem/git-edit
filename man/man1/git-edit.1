@@ -1718,7 +1718,8 @@ work.
 An existing directory that is no worktree refuses; name one that does not
 exist yet, which the run makes. A new one inside any working tree refuses
 unless git ignores that path there \(em the default path in a submodule lies
-in its superproject's.
+in its superproject's \(em or it sits beside this checkout, which that working
+tree holds untracked, as a home directory kept as a repository does.
 .IP
 A lock whose holder is gone \(em its process ended, or another started since
 under its pid, while one another user runs counts as live \(em is broken

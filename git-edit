@@ -29318,9 +29318,20 @@ _PREPARE_RUN_WORKTREE () {
 		# Nor a new one inside any working tree, unless git ignores it there – its `.git` file
 		# makes it an embedded repository there, which the next `git add -A` stages as a gitlink
 		# – a superproject's too, which holds the default path of a run in a submodule
-		local UP=$WORKTREE_DIR HOST
+		local UP=$WORKTREE_DIR HOST REL
 		while [ ! -d "$UP" ] && [ "$UP" != / ]; do UP=${UP:h}; done
 		HOST=$(git -C "$UP" rev-parse --show-toplevel 2>/dev/null)
+		# Beside this checkout, where another repository's working tree holds it untracked,
+		# neither tracked nor ignored – its `git add -A` stages the checkout as a gitlink already –
+		# a home dir kept as a repo, say – one of this repository's own refusing, as it always has
+		if [ -n "$HOST" ] && [ "$UP" = "${WORKTREE_DIR:h}" ] && [ "${UP:A}" = "${TOP:A:h}" ] && \
+			[ "${$(git -C "$HOST" rev-parse --path-format=absolute --git-common-dir 2>/dev/null):A}" != "${$(_GIT_FACT rev-parse --path-format=absolute --git-common-dir 2>/dev/null):A}" ]; then
+			REL=${${TOP:A}#"${HOST:A}"/}
+			if ! git -C "$HOST" --literal-pathspecs ls-files --error-unmatch -- "$REL" >/dev/null 2>&1 \
+				&& ! git -C "$HOST" check-ignore -q -- "$REL/" 2>/dev/null; then
+				HOST=""
+			fi
+		fi
 		if [ -n "$HOST" ] && ! git -C "$UP" check-ignore -q -- "${WORKTREE_DIR#"$UP"/}/" 2>/dev/null; then
 			PRINT_ERR "-C/--dir path '$WORKTREE_DIR' is new and inside the working tree $HOST – a worktree made there is an embedded repository its next 'git add -A' stages"
 			ECHO_E "\e[0;31m  Name a path outside it, one its .gitignore covers, or none for a temp one.\e[0m" >&2
