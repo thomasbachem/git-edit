@@ -3652,6 +3652,39 @@ closing every reflog message it writes as \fB [\fR\fIlabel\fR\fB]\fR, so a
 history viewer can name who moved the branch. The reflog never leaves the
 clone, so neither does the label.
 .IP
+Unset, it takes the session id the calling agent gives each command it
+runs, prefixed with the agent's name, as in \fBclaude_\fR\fIid\fR \(em the
+first set of Claude Code's
+.BR CLAUDE_CODE_SESSION_ID ,
+Codex's
+.BR CODEX_THREAD_ID ,
+Copilot CLI's
+.BR COPILOT_AGENT_SESSION_ID ,
+opencode's
+.BR OPENCODE_SESSION_ID ,
+Qwen Code's
+.BR QWEN_CODE_SESSION_ID ,
+Antigravity's
+.BR ANTIGRAVITY_CONVERSATION_ID ,
+Pi's
+.BR PI_SESSION_ID ,
+Hermes Agent's
+.B HERMES_SESSION_ID
+and goose's
+.B AGENT_SESSION_ID
+beside its
+.BR AGENT=goose ,
+then the ones seen set by cursor\-agent, Amp, Kiro, CodeBuddy and Muse Code:
+.BR CURSOR_CONVERSATION_ID ,
+.BR AMP_CURRENT_THREAD_ID ,
+.BR KIRO_SESSION_ID ,
+.B CODEBUDDY_SESSION_ID
+and
+.BR MUSE_SESSION_ID .
+So parallel sessions stay apart with no setup. A Claude Code subagent shares
+its session's id, while Codex's, opencode's and Antigravity's subagents each
+have their own. Set empty, it leaves the run unlabeled.
+.IP
 Any character but letters, digits,
 .B _
 and

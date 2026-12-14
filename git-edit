@@ -566,6 +566,25 @@ typeset -a _VERIFY_LITTER
 # for the branch's checkout names that checkout only where it is not the caller's own
 _START_DIR=$PWD
 
+# Where the caller set none, the session id its agent gives each command it runs
+# – so parallel sessions stay apart unasked – an empty label keeping a run unlabeled on purpose
+if (( ! ${+GIT_EDIT_ACTOR} )); then
+	() {
+		local V P
+		# Those read in each agent's own source or docs first, then those seen set by others
+		for V P in CLAUDE_CODE_SESSION_ID claude CODEX_THREAD_ID codex COPILOT_AGENT_SESSION_ID copilot \
+			OPENCODE_SESSION_ID opencode QWEN_CODE_SESSION_ID qwen ANTIGRAVITY_CONVERSATION_ID antigravity \
+			PI_SESSION_ID pi HERMES_SESSION_ID hermes AGENT_SESSION_ID goose \
+			CURSOR_CONVERSATION_ID cursor AMP_CURRENT_THREAD_ID amp KIRO_SESSION_ID kiro \
+			CODEBUDDY_SESSION_ID codebuddy MUSE_SESSION_ID muse; do
+			# Only beside its marker for goose, as that name is no agent's own
+			[ "$P" = goose ] && [ "$AGENT" != goose ] && continue
+			[ -n "${(P)V}" ] && { export GIT_EDIT_ACTOR=${P}_${(P)V}; return 0; }
+		done
+		return 0
+	}
+fi
+
 # The caller's own label – an agent session's id, a CI job – closing every reflog message and
 # journal line, for a history viewer to name who moved the branch and `--undo` whose run it takes
 # back – any other character mapped to `_`, as one could break the quoted command it rides in
@@ -1053,7 +1072,7 @@ USAGE () {
 	ECHO_E "\e[0;94m       git edit --continue | --skip | --abort               # resume / step past the commit / cancel after a pause\e[0m"
 	ECHO_E "\e[0;94m       git edit --undo | --status | --carry[=<sha>] | --selftest[=<ids>] [--jobs[=<n>]] | --version\e[0m"
 	ECHO_E ""
-	ECHO_E "\e[0;94m       Recipes – for an agent sharing a checkout, GIT_EDIT_ACTOR set to its session's id:\e[0m"
+	ECHO_E "\e[0;94m       Recipes – for an agent sharing a checkout, GIT_EDIT_ACTOR set to its session's id (the agent's own unless set):\e[0m"
 	ECHO_E "\e[0;94m         commit files wholly yours      git edit --commit --text \"<subject>\" -- <path>...\e[0m"
 	ECHO_E "\e[0;94m         commit amid another's edits    git edit --commit --text \"<subject>\" --edits=<json> [-- <other file, taken whole>...]\e[0m"
 	ECHO_E "\e[0;94m                                        (the replacements you made, each old text matching once – never\e[0m"

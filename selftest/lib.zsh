@@ -45,6 +45,10 @@ GIT_SELFTEST () {
 	# unset, so a startup file filling in a default only where it is unset leaves it alone
 	# – and its name would join every message naming a pause's owner
 	export GIT_EDIT_ACTOR= GIT_EDIT_ACTOR_NAME=
+	# Nor an agent's session id, which labels a run where a scenario unsets that label
+	unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID COPILOT_AGENT_SESSION_ID OPENCODE_SESSION_ID \
+		QWEN_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID PI_SESSION_ID HERMES_SESSION_ID AGENT_SESSION_ID \
+		CURSOR_CONVERSATION_ID AMP_CURRENT_THREAD_ID KIRO_SESSION_ID CODEBUDDY_SESSION_ID MUSE_SESSION_ID
 	# A race a check stages is lost once, which a re-run would win – scenario 268 turns them back on
 	export GIT_EDIT_NO_RERUN=1
 
