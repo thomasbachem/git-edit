@@ -132,7 +132,7 @@ for WR_I in 1 2; do
 	_W188_END wr2
 	if [ $WR_I = 1 ]; then
 		_ST_EQ "--onto=main~1 replants onto the commit main~1 was when called" \
-			"$RC:$(git rev-parse HEAD~1):$(git log -1 --format=%s HEAD)" "0:$WR_OLD:WR2 F"
+			"$RC:$(git rev-parse HEAD~1):$(git log -1 --format=%s HEAD)" "0:${WR_OLD}:WR2 F"
 	else
 		_ST_EQ "--onto=main replants onto main as the landing left it" \
 			"$RC:$(git rev-parse HEAD~1):$(git show HEAD:m.txt)" "0:$(git rev-parse main):m2"
