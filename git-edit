@@ -5331,6 +5331,8 @@ GIT_CARRY () {
 		exit 1
 	fi
 	if [ -n "$1" ]; then
+		# Standalone, so never through `_REFUSE_AMBIGUOUS_FLAGS`
+		_REFUSE_AMBIGUOUS "$1" --carry=
 		if ! OLD=$(_PEEL_SHA "$1" commit); then
 			PRINT_ERR "--carry=$1 names no commit here"
 			exit 1
