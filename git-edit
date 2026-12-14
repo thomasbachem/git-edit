@@ -3844,6 +3844,7 @@ _JOIN_PREPARE () {
 _JOIN_IN_PLACE () {
 	local REF=$(_CURRENT_REF) TIP=$(git rev-parse HEAD) TAGREF VAL C NEW JF="" LABEL TAB=$'\t'
 	local -i RC
+	local -a HOLD
 	if (( ${#_JOIN_TAGS} )); then
 		TAGREF=${_JOIN_TAGS[1]%% *} VAL=${_JOIN_TAGS[1]#* }
 		C=$(git rev-parse "$VAL^{commit}")
@@ -3875,6 +3876,12 @@ _JOIN_IN_PLACE () {
 			_JOURNAL_UNLOCK "$JF"
 		fi
 		PRINT_TEXT "Tag %s took in what already sat right after its commit, %s → %s" 32 "${TAGREF#refs/tags/}" "${C:0:12}" "${MOVE_LAST:0:12}"
+		# What it leaves, as `_SAY_FOLLOWED_TAG` says for a moving landing
+		# – the branches holding its old commit alone, the push on a remote holding it
+		HOLD=(${(f)"$(git for-each-ref --format='%(refname:short)' --contains "$C" --no-contains "$MOVE_LAST" refs/heads 2>/dev/null)"})
+		(( ${#HOLD} )) && PRINT_TEXT "Tag %s no longer marks its old commit on the branches still holding it: %s" 33 "${TAGREF#refs/tags/}" "$(_SOME_PATHS "${HOLD[@]}")"
+		_PUSHED_TAG_CMD "${TAGREF#refs/tags/}"
+		[ -n "$REPLY" ] && PRINT_TEXT "Tag %s is pushed and stays there as it was – moving it there too is yours to do: %s" 33 "${TAGREF#refs/tags/}" "$REPLY"
 	fi
 	PRINT_COMPLETED "$TIP" "$REF" false "${TAGREF:+${TAGREF#refs/tags/} moved onto ${MOVE_LAST:0:12}}"
 	exit 0
