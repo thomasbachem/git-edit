@@ -25879,7 +25879,7 @@ _GUARD_STOP_TAKES_IN () {
 	local WT=$1 GD STOP="" BASE TREE C F L LINE CUR WAY MOVABLE=1 ANY_READ=""
 	local -i I IN_GROUP=1 ALL_SIG HELD_SIG COUNTED
 	local -a W STEPS OWN_C LATER FILES FOUND FOUND_FILES FROMS ENTRIES HELD RES
-	local -A OWN OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD OWN_ANY NOT KEEP BASE_LINES REDONE
+	local -A OWN OWN_N OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD OWN_ANY NOT KEEP BASE_LINES REDONE
 	[ -n "$STATE_REPLAY" ] && [ -n "$STATE_STOP_HEAD" ] || return 0
 	GD=$(git -C "$WT" rev-parse --path-format=absolute --git-dir 2>/dev/null)
 	[ -n "$GD" ] && [ -d "$GD/rebase-merge" ] || return 0
@@ -25941,6 +25941,10 @@ _GUARD_STOP_TAKES_IN () {
 		for C in "${OWN_C[@]}"; do
 			for L in "${(@f)$(_COMMIT_CHANGE_LINES "$WT" "$C" "$F")}"; do [ -n "$L" ] && OWN[$L]=1; done
 		done
+		# Its own at any indent – a fixup written on the tip changes a line
+		# where a later commit's re-indent left it, which the stop holds where it stood before
+		OWN_N=()
+		for L in "${(@k)OWN}"; do OWN_N[${L:0:1}${(j: :)${=${L:1}}}]=1; done
 		RES=("${(@f)$(git -C "$WT" diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$BASE" "$TREE" -- ":(literal)$F" 2>/dev/null | \
 			LC_ALL=C awk 'H && /^[-+]/; /^@@/ { H = 1 }')}")
 		# A line it removes and adds back, re-indented or moved, is its own change of that line,
@@ -25950,7 +25954,7 @@ _GUARD_STOP_TAKES_IN () {
 		for L in "${RES[@]}"; do (( ${+OWN[$L]} )) || MOVED[${L:0:1}${(j: :)${=${L:1}}}]=1; done
 		# Blank and punctuation-only lines aside, as the landing counts them
 		for L in "${RES[@]}"; do
-			[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+OWN[$L]} )) || continue
+			[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+OWN[$L]} && ! ${+OWN_N[${L:0:1}${(j: :)${=${L:1}}}]} )) || continue
 			case ${L:0:1} in
 				-) (( ${+MOVED[+${(j: :)${=${L:1}}}]} )) && continue ;;
 				+) (( ${+MOVED[-${(j: :)${=${L:1}}}]} )) && continue ;;

@@ -4,6 +4,7 @@
 # • Another resolution still taking them in refuses again, the same one again goes on, the landing
 #   judging what that commit lost
 # • A rewrite the stop's commit makes again, most of the later change surviving, refuses nowhere
+# • Nor does a fixup's own line, held at the indent a later commit changes
 _ST_SCENARIO "\e[1;96m[277] a stop taking in a later commit's lines refuses there\e[0m"
 local TI_X TI_Y TI_WT TI_TIP
 # Writes `app.js` and `test.js` as <name>'s commits make them,
@@ -120,4 +121,23 @@ _ST_RUN --continue
 _ST_EQ "its removal taken in beside its own copy refuses at the stop" "$RC" "2"
 _ST_OUT_HAS "naming that commit" "tk c – k\.js"
 _ST_RUN --abort
+# A fixup written on the tip changing a line a later commit moved out of its wrapper takes nothing
+# in, changed where the stop holds it – that commit's hunk there only removing it
+_ST_PZ_NEW tv
+git config rerere.enabled false
+print -l "function t() {" $'\ttry {' $'\t\tconst audit = slice(x);' $'\t} catch (e) {}' $'\tkeep();' $'\treport();' "}" > v.js && git add v.js && git commit -qm "tv a"
+print -l "function t() {" $'\ttry {' $'\t\tconst audit = slice(x);' $'\t} catch (e) {}' $'\tkeep();' $'\treport(audit);' "}" > v.js && git commit -qam "tv x"
+print -l "function t() {" $'\tkeep();' $'\tconst audit = slice(x);' $'\treport(audit);' "}" > v.js && git commit -qam "tv c"
+local TV_C=$(git rev-parse HEAD)
+print -l "function t() {" $'\tkeep();' $'\tconst audit = slice(x, all);' $'\treport(audit);' "}" > v.js && git commit -qam "fixup! tv x"
+local TV_T=$(git rev-parse 'HEAD^{tree}')
+_ST_RUN -s=auto HEAD
+TI_WT=$(_ST_PZ_WT)
+_ST_RESOLVE "${TI_WT:-$ST_NO_WT}" v.js "$(print -l "function t() {" $'\ttry {' $'\t\tconst audit = slice(x, all);' $'\t} catch (e) {}' $'\tkeep();' $'\treport(audit);' "}")"
+_ST_RUN --continue
+_ST_OUT_LACKS "the fixup's own line at the indent before refuses nothing at the stop" "The staged resolution takes in"
+_ST_OUT_HAS "going on to the stop of the commit moving it" "Could not apply ${TV_C:0:7}"
+_ST_RESOLVE "${TI_WT:-$ST_NO_WT}" v.js "$(print -l "function t() {" $'\tkeep();' $'\tconst audit = slice(x, all);' $'\treport(audit);' "}")"
+_ST_RUN --continue
+_ST_EQ "and lands, the tip as the fixup made it" "$RC:$(git rev-parse 'HEAD^{tree}')" "0:$TV_T"
 unset GIT_EDIT_NO_SELF_RESOLVE GIT_EDIT_ACTOR
