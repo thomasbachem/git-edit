@@ -24,6 +24,7 @@ git push -q origin side
 _ST_RUN --onto=main --base="$(git rev-parse HEAD~1)"
 _ST_EQ "a replant leaving out a pushed commit below its base refuses" "$RC:$(git rev-parse HEAD)" "1:$RB_PRE"
 _ST_OUT_HAS "naming it as below the fork" "Commit ${RB_S:0:7} is already pushed (on: origin/side) – it lies below"
+_ST_OUT_HAS "and what the unpublished feat would lose" "Taking it off drops published work from feat"
 _ST_RUN --onto=main --base="$(git rev-parse HEAD~1)" --allow-pushed
 _ST_EQ "and pauses on its conflict once allowed" "$RC" "2"
 RB_WT=$(_ST_PZ_WT)
@@ -42,6 +43,7 @@ print -r -- feat > "${RB_WT:-$ST_NO_WT}/c.txt" && git -C "${RB_WT:-$ST_NO_WT}" a
 _ST_RUN --continue
 _ST_EQ "its resume refuses" "$RC:$(git rev-parse HEAD)" "1:$RB_PRE"
 _ST_OUT_HAS "saying it was pushed as it paused, not while it waited" "Landing it takes ${RB_S:0:7} off feat, pushed already as this paused (on: origin/side)"
+_ST_OUT_HAS "and what the unpublished feat would lose, as its start says" "Taking it off drops published work from feat – continue with --allow-pushed"
 _ST_RUN --abort
 
 # A land of feat with the same base adds to main alone – S1 pushed below it refuses nothing
@@ -68,6 +70,7 @@ git switch -q feat
 _ST_RUN --onto=main
 _ST_EQ "a move onto an upstream that rewrote a pushed commit refuses" "$RC:$(git rev-parse HEAD)" "1:$RB_X"
 _ST_OUT_HAS "naming it" "Commit ${RB_X:0:7} is already pushed"
+_ST_OUT_HAS "feat pushed where it stands, as a rewrite of pushed history" "Rewriting pushed history disrupts collaborators"
 _ST_RUN --onto=main --allow-pushed
 _ST_EQ "and moves once allowed" "$RC:$(git log -1 --format=%s)" "0:RB X reworded"
 unset -f _RB_REPO

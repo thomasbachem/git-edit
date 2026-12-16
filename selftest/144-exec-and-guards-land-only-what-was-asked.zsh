@@ -81,6 +81,7 @@ XG_T=$(git rev-parse HEAD)
 _ST_RUN --continue
 _ST_EQ "a resume over commits pushed while it paused refuses" "${RC}:$(git rev-parse HEAD)" "1:$XG_T"
 _ST_OUT_HAS "naming the push" 'pushed while this paused'
+_ST_OUT_HAS "an edit's resume as a rewrite of pushed history" 'Rewriting pushed history disrupts collaborators – continue'
 _ST_RUN --continue --allow-pushed
 _ST_EQ "and lands once allowed" "${RC}:$(git show HEAD~1:a.txt)" "0:edited"
 # An undo taking pushed commits off the branch refuses, as any rewrite of them does

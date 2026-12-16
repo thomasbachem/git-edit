@@ -3153,7 +3153,12 @@ _MOVE_REF () {
 				ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – then continue, continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
 			else
 				PRINT_ERR "Landing it takes ${LEAVING:0:7} off ${W[-3]#refs/heads/}, $WHEN (on: $ON) – nothing was applied"
-				ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
+				# A replant of an unpublished branch loses what leaves it, as its start says
+				if [ "$STATE_OPERATION" = onto ] && ! _IS_PUSHED "${W[-1]}"; then
+					ECHO_E "\e[0;31m  Taking it off drops published work from ${W[-3]#refs/heads/} – continue with --allow-pushed where that is the point, or cancel with 'git edit --abort'.\e[0m" >&2
+				else
+					ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – continue with --allow-pushed to land it anyway, or cancel with 'git edit --abort'.\e[0m" >&2
+				fi
 			fi
 			_PAUSE_EXIT 1 retry
 		fi
@@ -4327,6 +4332,9 @@ _PRINT_REF_MOVE () {
 	# Neither walk where the move only advanced, as the new tip then reaches all the old one did
 	local ADVANCED=""
 	_IS_ANCESTOR "$2" "$3" && ADVANCED=1
+	# Nor what a replant's fork reaches, which leaves the branch unrewritten
+	local FLOOR=""
+	_SPAN_FLOOR && FLOOR=$REPLY
 	local ORPHANED_TAGS=""
 	[ -n "$ADVANCED" ] || ORPHANED_TAGS=$(comm -23 <(git for-each-ref refs/tags --merged "$2" --format='%(refname)' 2>/dev/null | sort) <(git for-each-ref refs/tags --merged "$3" --format='%(refname)' 2>/dev/null | sort))
 	local TAGREF TAG TAGSHA TVAL TSUBJ HIT TO RETAG TNOTE FNOTE SIGLINE
@@ -4366,8 +4374,16 @@ _PRINT_REF_MOVE () {
 			HELD_TAGS[$TAGREF]=1
 		done
 	fi
+	# A tag the fork reaches stays on a commit the run never rewrote – said only where followed
+	local -A FLOOR_TAGS
+	if [ -n "$ORPHANED_TAGS" ] && [ -n "$FLOOR" ]; then
+		for TAGREF in ${(f)"$(git for-each-ref --format='%(refname)' --merged="$FLOOR" refs/tags 2>/dev/null)"}; do
+			FLOOR_TAGS[$TAGREF]=1
+		done
+	fi
 	for TAGREF in ${(f)ORPHANED_TAGS}; do
 		TAG=${TAGREF#refs/tags/}
+		(( ${+FLOOR_TAGS[$TAGREF]} )) && ! (( ${FOLLOW[(Ie)$TAGREF]} )) && continue
 		# Said only for one the repo asked to follow, a tag no pattern names being just where it was
 		if (( ${+HELD_TAGS[$TAGREF]} )); then
 			(( ${FOLLOW[(Ie)$TAGREF]} )) && PRINT_TEXT "Tag %s stays on %s, not followed though edit.followTag names it – %s, %s, still holds it" 90 \
@@ -4435,7 +4451,8 @@ _PRINT_REF_MOVE () {
 	# moves one as its rebase completes, ahead of the verify and the CAS, so every rebase here pins
 	# it off, or an abort or a refused CAS would leave that branch rewritten
 	local STRANDED=""
-	[ -n "$ADVANCED" ] || STRANDED=$(comm -23 <(git for-each-ref refs/heads --merged "$2" --format='%(refname) %(worktreepath)' 2>/dev/null | sort) <(git for-each-ref refs/heads --merged "$3" --format='%(refname) %(worktreepath)' 2>/dev/null | sort))
+	[ -n "$ADVANCED" ] || STRANDED=$(comm -23 <(git for-each-ref refs/heads --merged "$2" --format='%(refname) %(worktreepath)' 2>/dev/null | sort) \
+		<({ git for-each-ref refs/heads --merged "$3" --format='%(refname) %(worktreepath)'; [ -z "$FLOOR" ] || git for-each-ref refs/heads --merged "$FLOOR" --format='%(refname) %(worktreepath)'; } 2>/dev/null | sort -u))
 	local ENTRY BREF BSHA BSUBJ NAMED=false
 	for ENTRY in ${(f)STRANDED}; do
 		BREF=${ENTRY%% *}
@@ -21332,8 +21349,11 @@ _GUARD_ONTO_LEAVING () {
 	PRINT_ERR "Commit ${C:0:7} $WHY$BELOW"
 	if [ -n "$DOUBT" ]; then
 		ECHO_E "\e[0;31m  Deepen the clone to tell – git fetch --deepen=<n>, or git fetch --unshallow – or pass --allow-pushed to override.\e[0m" >&2
-	else
+	elif _IS_PUSHED "$1"; then
 		ECHO_E "\e[0;31m  Rewriting pushed history disrupts collaborators – pass --allow-pushed to override.\e[0m" >&2
+	else
+		# The branch itself unpublished, what it would lose is the commits leaving it
+		ECHO_E "\e[0;31m  Taking it off drops published work from $ORIG_BRANCH – pass --allow-pushed where that is the point, as for a topic replanted onto another line.\e[0m" >&2
 	fi
 	exit 1
 }
@@ -24941,6 +24961,13 @@ _PRINT_TREE_IDENTITY () {
 	fi
 }
 
+# Puts into `REPLY` the fork a replant starts above, its pause's where resumed
+# – what it reaches leaves the branch unrewritten – failing for any other run
+_SPAN_FLOOR () {
+	REPLY=${_ONTO_FORK:-$STATE_FORK}
+	[ -n "$REPLY" ]
+}
+
 # Names the notes a rewrite left behind on the pre-rewrite commits – whether they are copied
 # is git's own policy, `notes copy` no-opping unless `notes.rewriteRef` is set, so this
 # reports what that policy left, and a copy keeps the original, so both sides are counted
@@ -24958,8 +24985,9 @@ _PRINT_LEFT_NOTES () {
 		done | awk '{ print $2 }' | sort -u
 	)
 	[ -z "$ANNOTATED" ] && return 0
-	local OLD_N NEW_N
-	OLD_N=$(git rev-list "$1" --not "$2" 2>/dev/null | grep -Fxc -f <(printf '%s\n' "$ANNOTATED") 2>/dev/null) || OLD_N=0
+	local OLD_N NEW_N FLOOR=""
+	_SPAN_FLOOR && FLOOR=$REPLY
+	OLD_N=$(git rev-list "$1" --not "$2" ${FLOOR:+"$FLOOR"} 2>/dev/null | grep -Fxc -f <(printf '%s\n' "$ANNOTATED") 2>/dev/null) || OLD_N=0
 	NEW_N=$(git rev-list "$2" --not "$1" 2>/dev/null | grep -Fxc -f <(printf '%s\n' "$ANNOTATED") 2>/dev/null) || NEW_N=0
 	[ "${OLD_N:-0}" -le "${NEW_N:-0}" ] && return 0
 	# Annotated commits, not note blobs – several refs can annotate one commit,
@@ -24978,8 +25006,9 @@ _PRINT_LOST_SIGNATURES () {
 	[ -n "$_IN_LANDED_STEP" ] || { _LANDED_STEP "$0" "$@"; return; }
 	# A move that only advanced replaced no commit
 	_IS_ANCESTOR "$1" "$2" && return 0
-	local OLD_S NEW_S
-	OLD_S=$(git rev-list "$1" --not "$2" 2>/dev/null | git cat-file --batch 2>/dev/null | grep -cE '^(gpgsig|gpgsig-sha256|mergetag) ') || OLD_S=0
+	local OLD_S NEW_S FLOOR=""
+	_SPAN_FLOOR && FLOOR=$REPLY
+	OLD_S=$(git rev-list "$1" --not "$2" ${FLOOR:+"$FLOOR"} 2>/dev/null | git cat-file --batch 2>/dev/null | grep -cE '^(gpgsig|gpgsig-sha256|mergetag) ') || OLD_S=0
 	[ "${OLD_S:-0}" -eq 0 ] && return 0
 	NEW_S=$(git rev-list "$2" --not "$1" 2>/dev/null | git cat-file --batch 2>/dev/null | grep -cE '^(gpgsig|gpgsig-sha256|mergetag) ') || NEW_S=0
 	[ "${NEW_S:-0}" -gt 0 ] && return 0

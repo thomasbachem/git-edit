@@ -138,7 +138,11 @@ own, so
 rewriting any other branch or a detached HEAD \(em one made from it and
 rewritten below its tip or tag, say \(em leaves that branch unnamed and offers
 no command for the tag. A branch or tag only a backup or another side branch
-holds is named as any other.
+holds is named as any other. A replant's span starts above its fork, so of the
+upstream commits it takes off the branch unrewritten, it names no branch,
+signature or note, and a tag only where
+.B edit.followTag
+names it.
 .B rebase.updateRefs
 is not applied: git moves such a branch as its rebase completes, before the
 result is verified or lands, so an aborted or refused rewrite would leave the
