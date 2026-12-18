@@ -763,6 +763,26 @@ _RERERE_SCOPE_FILE=""
 typeset -ga _VERIFY_LOG_HELD
 _VERIFY_LOG_HELD=()
 
+# Steps out of <dir> where the run stands in it, else out of a removed one, to where it started, the
+# main checkout or `/` – a program started in a removed directory fails, or warns past the trailer
+_LEAVE_DIR () {
+	# Args: [<dir>]
+	local CD TO
+	if [ -n "$1" ]; then
+		[[ "${PWD:A}/" == "${1:A}/"* ]] || return 0
+	else
+		# A shell started in a removed directory holds `.` for its path, which `-d` passes
+		[[ "$PWD" == /* ]] && [ -d "$PWD" ] && [ "$PWD" -ef . ] && return 0
+	fi
+	CD=$(_GIT_FACT rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+	for TO in "$_START_DIR" ${CD:+"${CD:h}"} /; do
+		[[ "$TO" == /* ]] && [ -d "$TO" ] || continue
+		[ -n "$1" ] && [[ "${TO:A}/" == "${1:A}/"* ]] && continue
+		cd "$TO" 2>/dev/null && return 0
+	done
+	return 0
+}
+
 # Runs the cleanup hook, then emits a machine-readable error trailer matching the success
 # form (`git-edit: ok …`), so a `^git-edit:` grep dispatches either outcome on one rule
 _GLOBAL_EXIT_TRAP () {
@@ -770,6 +790,7 @@ _GLOBAL_EXIT_TRAP () {
 	# The run is ending, so a further signal stops nothing – ignored here and by what the cleanup
 	# runs, as one sent to the whole process group would end the `worktree remove` it waits on
 	trap '' HUP INT TERM
+	_LEAVE_DIR
 	# A landing step's held-back output goes out where it would have, ahead of the trailer
 	if (( ${#_STEP_HELD} == 4 )); then
 		exec 1>&${_STEP_HELD[3]} 2>&${_STEP_HELD[4]}
@@ -791,6 +812,7 @@ _GLOBAL_EXIT_TRAP () {
 	if [ -n "$_CLEANUP_HOOK" ] && { [ $CODE -eq 0 ] || [ -z "$_STATE_OWNED" ] || [ ! -f "$_STATE_OWNED" ]; }; then
 		eval "$_CLEANUP_HOOK" 2>/dev/null
 		_CLEANUP_HOOK=""
+		_LEAVE_DIR
 	fi
 	# A `-C` path's replay no pause recorded – a signal ending its wait at a stop, say – goes back too
 	_UNWIND_KEPT_PATH
@@ -813,6 +835,7 @@ _GLOBAL_EXIT_TRAP () {
 	local W
 	for W in "${_TEMP_WORKTREES[@]}"; do
 		git worktree remove --force "$W" >/dev/null 2>&1
+		_LEAVE_DIR
 		rm -rf "$W"
 	done
 	_TEMP_WORKTREES=()
@@ -28374,6 +28397,7 @@ _RESUME_EXEC () {
 	local W
 	for W in "${_TEMP_WORKTREES[@]}"; do
 		git worktree remove --force "$W" >/dev/null 2>&1
+		_LEAVE_DIR
 		rm -rf "$W"
 	done
 	cd "$_START_DIR" 2>/dev/null || cd "${$(_GIT_FACT rev-parse --path-format=absolute --git-common-dir 2>/dev/null):h}"
@@ -30982,6 +31006,8 @@ if [ ${#OPT_ABORT} -gt 0 ]; then
 	_ADOPT_PAUSE_ACTOR abort
 	_REANCHOR_INITIAL_HEAD
 	_HOLD_PAUSE_WORKTREE cancelled
+	# Run from inside the pause worktree, as the abort removes it
+	[ -n "$STATE_WORKTREE" ] && _LEAVE_DIR "$STATE_WORKTREE"
 	case "$STATE_OPERATION" in
 		amend-into) _ABORT_AMEND_INTO ;;
 		snapshot)   _ABORT_SNAPSHOT ;;
