@@ -50,7 +50,8 @@ cd "${AS_WT:-$ST_NO_WT}"
 _ST_RESOLVE . f.txt $'a\nB2\nc'
 _ST_RUN --continue
 _ST_EQ "a resume run inside its pause worktree lands" "$RC" "0"
-_ST_RUN --undo
+# Started in the removed worktree on purpose, its own `rm`s too
+ST_RM_GONE_OK=1 _ST_RUN --undo
 _ST_EQ "an undo from that cwd, gone with the worktree, refuses saying so" "$RC:${${(M)OUT:#*current directory is gone*}:+named}" "1:named"
 cd "$AS_TOP"
 _ST_RUN --undo

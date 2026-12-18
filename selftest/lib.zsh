@@ -51,6 +51,17 @@ GIT_SELFTEST () {
 		CURSOR_CONVERSATION_ID AMP_CURRENT_THREAD_ID KIRO_SESSION_ID CODEBUDDY_SESSION_ID MUSE_SESSION_ID
 	# A race a check stages is lost once, which a re-run would win – scenario 268 turns them back on
 	export GIT_EDIT_NO_RERUN=1
+	# An `rm` started in a removed directory says so – by an empty `pwd -P`, dash's exiting 0 there –
+	# as an agent's `sh` stand-in does past a run's trailer, which no runner has, so `_ST_RUN` fails
+	# the run starting it, bar one `ST_RM_GONE_OK` marks as started there on purpose
+	mkdir -p "$TMP/st-rm"
+	{
+		print -r -- '#!/bin/sh'
+		print -r -- '[ -n "$ST_RM_GONE_OK" ] || [ -n "$(pwd -P 2>/dev/null)" ] || echo "rm: started in a removed directory" >&2'
+		print -r -- 'exec /bin/rm "$@"'
+	} > "$TMP/st-rm/rm"
+	chmod +x "$TMP/st-rm/rm"
+	export PATH="$TMP/st-rm:$PATH"
 
 	# Deterministic clock – every git call takes a unique ascending timestamp via the `:-`
 	# fallbacks, since real-time fixtures landed up to 8 commits per wall-clock second and
@@ -80,10 +91,11 @@ GIT_SELFTEST () {
 		# it and only the runtime complains – checking here makes every scenario a detector for
 		# that whole class of slip, rather than relying on one test to walk the affected line
 		if [[ "$OUT" == *"command not found"* || "$OUT" == *"no matches found"* || \
-		      "$OUT" == *"bad substitution"* || "$OUT" == *"parse error"* ]]; then
+		      "$OUT" == *"bad substitution"* || "$OUT" == *"parse error"* || \
+		      "$OUT" == *"started in a removed directory"* ]]; then
 			FAIL=$((FAIL+1))
 			ECHO_E "  \e[1;31mFAIL\e[0m shell noise from 'git edit $*'"
-			echo "$OUT" | grep -E 'command not found|no matches found|bad substitution|parse error' \
+			echo "$OUT" | grep -E 'command not found|no matches found|bad substitution|parse error|started in a removed directory' \
 				| head -3 | sed 's/^/       | /'
 		fi
 	}
@@ -110,10 +122,11 @@ GIT_SELFTEST () {
 		RC=$?
 		_ST_TRAILER_LAST "$@"
 		if [[ "$OUT" == *"command not found"* || "$OUT" == *"no matches found"* || \
-		      "$OUT" == *"bad substitution"* || "$OUT" == *"parse error"* ]]; then
+		      "$OUT" == *"bad substitution"* || "$OUT" == *"parse error"* || \
+		      "$OUT" == *"started in a removed directory"* ]]; then
 			FAIL=$((FAIL+1))
 			ECHO_E "  \e[1;31mFAIL\e[0m shell noise from 'git edit $*'"
-			echo "$OUT" | grep -E 'command not found|no matches found|bad substitution|parse error' \
+			echo "$OUT" | grep -E 'command not found|no matches found|bad substitution|parse error|started in a removed directory' \
 				| head -3 | sed 's/^/       | /'
 		fi
 	}
