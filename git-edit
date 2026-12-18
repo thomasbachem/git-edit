@@ -3375,12 +3375,12 @@ _RESYNC_STRANDED_NOTE () {
 }
 
 # Breaks the index lock of <checkout> where a run that is gone left it, as `_INDEX_LOCK_BREAK` does
+# – failing where it broke none
 _DEAD_INDEX_LOCK_BREAK () {
 	# Args: <checkout>
 	local IDX
-	_FACT IDX -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null && [ -n "$IDX" ] && [ -e "$IDX.lock" ] || return 0
+	_FACT IDX -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null && [ -n "$IDX" ] && [ -e "$IDX.lock" ] || return 1
 	_INDEX_LOCK_BREAK "$IDX.lock"
-	return 0
 }
 
 # Puts into `REPLY` the file in the git dir of <ref>'s checkout naming the last
@@ -5626,6 +5626,7 @@ _STATUS_UNBROUGHT () {
 # landing mid-operation – after a context reset or from another session – can re-enter
 # without reading state files, falling back to the journal's last completed operation
 GIT_STATUS_REPORT () {
+	_GC_KILLED_RUN_INDEX_LOCK
 	_NAME_ORPHANED_WORKTREES
 	_STATUS_UNBROUGHT
 	_STATUS_PENDING_FIXUPS
@@ -10094,6 +10095,16 @@ _GC_KILLED_RUN_REFS () {
 	for R in ${(f)"$(git for-each-ref --format='%(refname)' 'refs/git-edit/replay-*' 2>/dev/null)"}; do
 		kill -0 "${R##*-}" 2>/dev/null || git update-ref -d "$R" 2>/dev/null
 	done
+	return 0
+}
+
+# Breaks the index lock a run killed before its move left in this checkout – no re-sync owed,
+# no later run takes the lock before its own landing, git refusing every index write meanwhile
+_GC_KILLED_RUN_INDEX_LOCK () {
+	local GD
+	# The git dir a run knows already, as every run starts here – an index elsewhere is refused
+	_FACT GD rev-parse --absolute-git-dir 2>/dev/null && [ -e "$GD/index.lock" ] || return 0
+	_DEAD_INDEX_LOCK_BREAK . && PRINT_TEXT "%s" 90 "Broke the index lock a killed run left in this checkout."
 	return 0
 }
 
@@ -31133,6 +31144,7 @@ _GC_ORPHANED_WORKTREES
 _GC_KILLED_RUN_WORKTREES
 _FOREIGN_SNAPSHOT
 _GC_KILLED_RUN_REFS
+_GC_KILLED_RUN_INDEX_LOCK
 
 # Extract the `-C`/`--dir` value – `zparseopts` with `::` greedily consumes the next word
 # unless it starts with `-`, so `git edit -C HEAD~1` would take `HEAD~1` as the path, and

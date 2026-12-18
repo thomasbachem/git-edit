@@ -2537,7 +2537,8 @@ run left registered, with the
 .B "git worktree remove \-\-force"
 \fIpath\fR that removes each, and those no run's mark tells of \(em an older
 git\-edit's, or one a live run is making \(em to remove once no run is live in
-the repository.
+the repository. An index lock a killed run left in the checkout it breaks,
+saying so.
 .TP
 .BR \-\-selftest [ =\fIids\fR ]
 Run the end\-to\-end test suite in a scratch repository. A passing run removes
@@ -2586,6 +2587,9 @@ its pid and start time, judged as a stale lock is, and one a run resuming the
 pause holds counts as in use \(em while one without that mark, or any beside a
 pause whose state file names no worktree, is only named, by
 .BR \-\-status .
+It breaks an index lock a killed run left in the checkout as well, as
+.B \-\-status
+does.
 .TP
 .B \-\-version
 Print the released version as
@@ -3476,8 +3480,10 @@ revert staged by hand
 after a landing that finished is never touched, nor after a move by a
 git\-edit before 1.8.0, which marks nothing and re\-synced its own.
 The index lock a run takes for its re\-sync and sync names it by pid and start
-time, as the journal's does, so one a killed run left is broken by the next run
-that meets it once that run is gone \(em never one naming no holder, as git or
+time, as the journal's does, so one a killed run left is broken once that run
+is gone, by the next run in that checkout,
+.B \-\-status
+included, or the next to meet it \(em never one naming no holder, as git or
 another tool takes it, however old, nor one taken in its place while the break
 was under way, each of its checks asking for that mark.
 .SH CONFIGURATION
