@@ -3486,6 +3486,9 @@ is gone, by the next run in that checkout,
 included, or the next to meet it \(em never one naming no holder, as git or
 another tool takes it, however old, nor one taken in its place while the break
 was under way, each of its checks asking for that mark.
+So every run on a repository has to see the others' processes: run in a
+container sharing it with the host, each side reads the other's locks and temp
+worktrees as a killed run's, breaking and sweeping them.
 .SH CONFIGURATION
 .TP
 .B edit.worktreeLink
