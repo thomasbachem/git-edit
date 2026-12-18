@@ -11249,23 +11249,23 @@ _KEYED_LOG () {
 }
 
 # Puts into `reply` the unpushed `fixup!`, `amend!` and `squash!` commits on <ref>'s first-parent
-# line, oldest first, each followed by who landed it as the journal reads it – `@<label>`,
-# a bare `@` for an unlabeled run, empty for one made outside git-edit
-# • Known by `_KEYED_LOG`'s key, so a landing since that gave one a new SHA
-#   leaves the run that brought it in
+# line, past <old tip> where given, oldest first, each followed by who landed it as the journal
+# reads it – `@<label>`, a bare `@` for an unlabeled run, empty for one made outside git-edit
+# • Known by `_KEYED_LOG`'s key, so a rewrite since that gave one a new SHA
+#   leaves it the run's that brought it in
 # • That run is the first since the commit was made to bring its key onto <ref>, one bringing it
 #   back later counting not – a reword, fold or split giving it new subject or paths brings it anew
 # • A run whose old or new tip is gone brings none, an unborn <ref> has none – a log failing
 #   otherwise fails it, `git log`'s reason in `REPLY`
 _PENDING_FIXUPS () {
-	# Args: <ref>
+	# Args: <ref> [<old tip>]
 	local L K JF BY OLD NEW
 	local -a PEND F JL NEWS CAME MARKS
 	local -A WANT BY_OF PARENT_OF KEY_OF GONE
 	local -i SINCE=0 LEFT
 	# Read as basic regexps whatever `grep.patternType` the caller set – `fixed` reads `^` as itself
 	MARKS=(--basic-regexp --grep='^fixup! ' --grep='^amend! ' --grep='^squash! ')
-	if ! _KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes; then
+	if ! _KEYED_LOG %H --first-parent --reverse "${MARKS[@]}" "$1" --not --remotes ${2:+"$2"}; then
 		# An unborn <ref> holds none – one naming a commit git can't read still fails
 		git rev-parse -q --verify "$1" >/dev/null && return 1
 		return 0
@@ -11438,6 +11438,26 @@ _STATUS_PENDING_FIXUPS () {
 		ECHO_E "\e[0;33m  ${reply[I]:0:7} $(_LIT "${SUBJ[(I+1)/2]}") – $(_LIT "$WHO")\e[0m"
 	done
 	(( N > 10 )) && ECHO_E "\e[0;33m  … and $(( N - 10 )) more\e[0m"
+	return 0
+}
+
+# Names the pending fixups a landing onto <ref> from <old tip> made the caller's
+# – a fixup is the first run's to bring it onto <ref>, so a landing takes it from whoever made it
+_PRINT_LANDED_FIXUPS () {
+	# Args: <ref> <old tip>
+	local REPLY
+	local -i I
+	local -a OWN reply
+	# Past <old tip> alone, as the journal is read back to the oldest one asked after
+	_PENDING_FIXUPS "$1" "$2" || return 0
+	for (( I = 1; I < ${#reply}; I += 2 )); do
+		_FIXUP_OWN "${reply[I+1]}" && OWN+=("${reply[I]}")
+	done
+	(( ${#OWN} )) || return 0
+	PRINT_TEXT "%s landed fixup(s) pending as yours now, whoever made them – %s squashes them:" 33 "${#OWN}" "git edit -s=auto"
+	git log --no-walk=unsorted --format='  %h %s' "${(@)OWN[1,12]}" 2>/dev/null | _CARET_LINES | \
+		LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/"
+	(( ${#OWN} > 12 )) && print -r -- "${_DIM}  … and $(( ${#OWN} - 12 )) more${_OFF}"
 	return 0
 }
 
@@ -23254,6 +23274,7 @@ _PRINT_ONTO_SUMMARY () {
 		git log --no-walk=unsorted --format='  %h %s' "${(@)_LAND_GONE[1,12]}" 2>/dev/null | _CARET_LINES | \
 			LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/"
 	fi
+	[ -n "$LAND_FROM" ] && _PRINT_LANDED_FIXUPS "refs/heads/$ONTO_UPSTREAM" "$UPSTREAM"
 
 	# A shorter result reads as lost work unless the shortfall is accounted for, and its two
 	# causes are not interchangeable – the rebase drops what the upstream already carries,
