@@ -52,12 +52,11 @@ GIT_SELFTEST () {
 	# A race a check stages is lost once, which a re-run would win – scenario 268 turns them back on
 	export GIT_EDIT_NO_RERUN=1
 	# An `rm` started in a removed directory says so – by an empty `pwd -P`, dash's exiting 0 there –
-	# as an agent's `sh` stand-in does past a run's trailer, which no runner has, so `_ST_RUN` fails
-	# the run starting it, bar one `ST_RM_GONE_OK` marks as started there on purpose
+	# as an agent's `sh` stand-in does past a run's trailer, which no runner has, so `_ST_RUN` fails it
 	mkdir -p "$TMP/st-rm"
 	{
 		print -r -- '#!/bin/sh'
-		print -r -- '[ -n "$ST_RM_GONE_OK" ] || [ -n "$(pwd -P 2>/dev/null)" ] || echo "rm: started in a removed directory" >&2'
+		print -r -- '[ -n "$(pwd -P 2>/dev/null)" ] || echo "rm: started in a removed directory" >&2'
 		print -r -- 'exec /bin/rm "$@"'
 	} > "$TMP/st-rm/rm"
 	chmod +x "$TMP/st-rm/rm"

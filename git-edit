@@ -55,10 +55,10 @@ trap 'print -r -- "git-edit: error – stopped by SIGINT"; exit 130' INT
 trap 'print -r -- "git-edit: error – stopped by SIGTERM"; exit 143' TERM
 trap 'exec >/dev/null 2>&1' PIPE
 
-# The clock and file moves as builtins – once the branch moved, a signal to the whole
-# process group would end the `date`, `ln` or `mv` its journal entry is written with
+# The clock, file moves and `_RM`'s removals as builtins – once the branch moved, a signal to the
+# whole process group would end the `date`, `ln` or `mv` its journal entry is written with
 zmodload zsh/datetime 2>/dev/null
-zmodload -F zsh/files b:zf_ln b:zf_mv 2>/dev/null
+zmodload -F zsh/files b:zf_ln b:zf_mv b:zf_rm 2>/dev/null
 
 # Names this script assigns are its own – one a caller exported would seed it before the script set
 # it, a `TARGET` joining a squash or an `OPT_DROP` posing as `-d` – so each starts unset, a list
@@ -763,6 +763,16 @@ _RERERE_SCOPE_FILE=""
 typeset -ga _VERIFY_LOG_HELD
 _VERIFY_LOG_HELD=()
 
+# Removes each <path> as `rm -f` does, `-r` a directory too – by zsh's `zf_rm` where it loaded,
+# no process a `PATH` stand-in slows – never where a status is read, as `zf_rm -f` reports none
+_RM () {
+	# Args: [-r] <path>...
+	local R=""
+	[ "$1" = -r ] && R=r && shift
+	(( $# )) || return 0
+	if (( ${+builtins[zf_rm]} )); then zf_rm -f$R -- "$@"; else command rm -f$R -- "$@"; fi
+}
+
 # Steps out of <dir> where the run stands in it, else out of a removed one, to where it started, the
 # main checkout or `/` – a program started in a removed directory fails, or warns past the trailer
 _LEAVE_DIR () {
@@ -817,7 +827,7 @@ _GLOBAL_EXIT_TRAP () {
 	# A `-C` path's replay no pause recorded – a signal ending its wait at a stop, say – goes back too
 	_UNWIND_KEPT_PATH
 	if [ ${#_TEMP_FILES[@]} -gt 0 ]; then
-		rm -f "${_TEMP_FILES[@]}" 2>/dev/null
+		_RM "${_TEMP_FILES[@]}"
 		_TEMP_FILES=()
 	fi
 	local R
@@ -825,7 +835,7 @@ _GLOBAL_EXIT_TRAP () {
 		git update-ref -d "$R" >/dev/null 2>&1
 	done
 	_TEMP_REFS=()
-	[ -n "$_LINES_DIR" ] && rm -rf "$_LINES_DIR"
+	[ -n "$_LINES_DIR" ] && _RM -r "$_LINES_DIR"
 	# An index lock taken ahead of a move that never came, or that an exit left held
 	_INDEX_HOLD_END
 	[ -n "$_INDEX_LOCK_OWN" ] && _UNLOCK_INDEX "$_INDEX_LOCK_OWN"
@@ -836,7 +846,7 @@ _GLOBAL_EXIT_TRAP () {
 	for W in "${_TEMP_WORKTREES[@]}"; do
 		git worktree remove --force "$W" >/dev/null 2>&1
 		_LEAVE_DIR
-		rm -rf "$W"
+		_RM -r "$W"
 	done
 	_TEMP_WORKTREES=()
 	if [ -n "$_RERERE_SCOPE_OWNED" ] && ! _RERERE_SCOPE_HELD; then
@@ -844,7 +854,7 @@ _GLOBAL_EXIT_TRAP () {
 		_RERERE_SCOPE_OWNED=""
 	fi
 	# A pause of its own carries its baseline on, which no live run need register
-	[ -n "$_RERERE_SCOPE_FILE" ] && rm -f "$_RERERE_SCOPE_FILE"
+	[ -n "$_RERERE_SCOPE_FILE" ] && _RM "$_RERERE_SCOPE_FILE"
 	# A held-back rewrite delivery outlives the run only with the pause it belongs to
 	if [ -n "$_CAPTURE_DIR" ] && ! grep -qxF "capture=$_CAPTURE_DIR" "$SF" 2>/dev/null; then
 		_CAPTURE_REMOVE "$_CAPTURE_DIR"
@@ -3057,7 +3067,7 @@ _JOURNAL_LOCK () {
 # it as stale holds it now, which this run removing it would hand to a third
 _JOURNAL_UNLOCK () {
 	# Args: <journal>
-	[ -n "$_LOCK_MARK" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && rm -f "$1.lock"
+	[ -n "$_LOCK_MARK" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && _RM "$1.lock"
 	_JOURNAL_HELD=""
 }
 
@@ -3090,7 +3100,7 @@ _SYNC_HOLD_TAKE () {
 
 # Lets go of the hold on a checkout's sync where it is still this run's
 _SYNC_HOLD_RELEASE () {
-	[ -n "$_LOCK_MARK" ] && [ "$_SYNC_HELD" != - ] && { [ "$(<"$_SYNC_HELD")" = "$_LOCK_MARK" ]; } 2>/dev/null && rm -f "$_SYNC_HELD"
+	[ -n "$_LOCK_MARK" ] && [ "$_SYNC_HELD" != - ] && { [ "$(<"$_SYNC_HELD")" = "$_LOCK_MARK" ]; } 2>/dev/null && _RM "$_SYNC_HELD"
 	[ "$_SYNC_HELD" = - ] || _SYNC_HELD=""
 }
 
@@ -3236,7 +3246,7 @@ _MOVE_REF () {
 		{ eval "$1" } 2>"${ERRF:-/dev/null}" >/dev/null
 	fi
 	RC=$?
-	[ -n "$ERRF" ] && ERR=$(<"$ERRF") && rm -f "$ERRF"
+	[ -n "$ERRF" ] && ERR=$(<"$ERRF") && _RM "$ERRF"
 	# Stopped after the ref moved – a signal to the terminal's process group while a hook still
 	# runs on the committed transaction – the move happened, so it lands, journaled and reported
 	# A ref found there with no signal was put there by someone else – a refused CAS, never a move
@@ -4559,7 +4569,7 @@ _EMIT_REWRITES () {
 		_TEMP_FILES+=("$IN")
 		print -r -- "$MAP" > "$IN"
 		git hook run --ignore-missing --to-stdin="$IN" post-rewrite -- rebase
-		rm -f "$IN"
+		_RM "$IN"
 	else
 		# To stderr, as git runs every hook – its output stays out of the stdout a caller parses
 		_LANDED_OUT git rev-parse --git-path hooks/post-rewrite 2>/dev/null
@@ -6434,7 +6444,7 @@ _UNLOCK_INDEX () {
 	# One held across the run's move stays till the move is through
 	[ -n "$_INDEX_HOLD" ] && [ "$_INDEX_HOLD" = "$1" ] && return 0
 	(( ${+_INDEX_HOLD_ALSO[$1]} )) && return 0
-	[ -n "$_LOCK_MARK" ] && [ "$_INDEX_LOCK_OWN" = "$1" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && rm -f "$1.lock"
+	[ -n "$_LOCK_MARK" ] && [ "$_INDEX_LOCK_OWN" = "$1" ] && { [ "$(<"$1.lock")" = "$_LOCK_MARK" ]; } 2>/dev/null && _RM "$1.lock"
 	_INDEX_LOCK_OWN=""
 }
 
@@ -6544,7 +6554,7 @@ _RESET_IF_STAGED_AS () {
 			fi
 		fi
 	} always {
-		[ "$_INDEX_PENDING" = "$TMP" ] || [ "${_INDEX_PENDING_ALSO[$IDX]}" = "$TMP" ] || rm -f "$TMP"
+		[ "$_INDEX_PENDING" = "$TMP" ] || [ "${_INDEX_PENDING_ALSO[$IDX]}" = "$TMP" ] || _RM "$TMP"
 		_UNLOCK_INDEX "$IDX"
 	}
 }
@@ -7718,7 +7728,7 @@ _SYNC_CHECKOUT () {
 		_FLAGGED_STALE "$CO" "${FLAG_ASK[@]}"
 		for P in "${reply[@]}"; do UNSTAGED[$P]=1; done
 	fi
-	[ -n "$VIEW" ] && rm -f "$VIEW"
+	[ -n "$VIEW" ] && _RM "$VIEW"
 	for P in "${ORDER[@]}"; do
 		if (( ! ${+IS_DIRTY[$P]} )); then
 			# A carry names what the two-tree merge wrote as it reaches it – a rename by both its paths
@@ -8396,7 +8406,7 @@ _SYNC_CHECKOUT () {
 			set -A "$L" "${(@P)L}" "$ITEM"
 		fi
 	done
-	(( ${#IS_DIRTY} )) && rm -f "$CARRY_TMP" ${OUTF:+"$OUTF"} ${BASEF:+"$BASEF"} ${THEIRS:+"$THEIRS"} ${OURSF:+"$OURSF"}
+	(( ${#IS_DIRTY} )) && _RM "$CARRY_TMP" ${OUTF:+"$OUTF"} ${BASEF:+"$BASEF"} ${THEIRS:+"$THEIRS"} ${OURSF:+"$OURSF"}
 	# Untracked files go along with a directory renamed whole, the tracked ones having
 	# gone first, and one a sync's move renamed by case alone takes the new spelling
 	(( ${#DIR_FROM} )) && _DIR_MOVE "$CO"
@@ -9246,7 +9256,7 @@ _SYNC_TWO_TREE () {
 			{ (( ! ${#SW} )) || print -rN -- "${SW[@]}" | GIT_INDEX_FILE=$TMP git -C "$CO" update-index --skip-worktree -z --stdin; } || \
 				{ REPLY="the index could not be written"; return 1; }
 		fi >/dev/null 2>&1
-		rm -f "$PRIV"
+		_RM "$PRIV"
 		# The tree each path merges from – <old>'s, but where a file's base
 		# is another, or a missed landing's path sits on the mark
 		if GIT_INDEX_FILE=$PRIV git read-tree "$OLD" 2>/dev/null && \
@@ -9273,7 +9283,7 @@ _SYNC_TWO_TREE () {
 		REPLY=${${${OUT%%$'\n'*}##(error|fatal): }:-the two-tree merge failed}
 		return 1
 	} always {
-		rm -f "$TMP" "$PRIV"
+		_RM "$TMP" "$PRIV"
 		_UNLOCK_INDEX "$IDX"
 	}
 }
@@ -9372,7 +9382,7 @@ _SYNC_WRITE_ENTRIES () {
 			Q_OUT=("${(@)Q_OUT/done/locked}")
 		fi
 	} always {
-		rm -f "$TMP"
+		_RM "$TMP"
 		_UNLOCK_INDEX "$IDX"
 	}
 }
@@ -13796,7 +13806,7 @@ _COMPOSE_WHOLE () {
 	_TEMP_FILES+=("$IDX")
 	_RECORD_WHOLE_IDX "$TOP"
 	# An empty file is no index – read-tree writes its own
-	rm -f "$IDX"
+	_RM "$IDX"
 	if ! ERR=$(cd "$TOP" && GIT_INDEX_FILE=$IDX git read-tree "$WHOLE_HEAD" 2>&1 && \
 		{ print -rN -- "${(@)WHOLE_PATHS:|WHOLE_GONE}" | GIT_INDEX_FILE=$IDX git update-index --add --remove -z --stdin; } 2>&1 && \
 		{ (( ! ${#WHOLE_GONE} )) || print -rN -- "${WHOLE_GONE[@]}" | GIT_INDEX_FILE=$IDX git update-index --force-remove -z --stdin; } 2>&1); then
@@ -13804,7 +13814,7 @@ _COMPOSE_WHOLE () {
 		exit 1
 	fi
 	WHOLE_TREE=$(GIT_INDEX_FILE=$IDX git write-tree)
-	rm -f "$IDX"
+	_RM "$IDX"
 	if [ "$WHOLE_TREE" = "$(git rev-parse "$WHOLE_HEAD^{tree}")" ]; then
 		PRINT_ERR "Nothing to take – each of the ${#WHOLE_PATHS} file(s) named is as the tip has it"
 		exit 1
@@ -16314,7 +16324,7 @@ _STAGED_TREE_FOR () {
 	[ -z "$AMEND_TREE" ] && [ -n "$(git ls-files -u -- "${AMEND_PATHSPECS[@]}" 2>/dev/null)" ] && return 1
 	local TMPIDX=$(MKTEMP_FILE git-edit-amend-idx)
 	_TEMP_FILES+=("$TMPIDX")
-	rm -f "$TMPIDX"
+	_RM "$TMPIDX"
 	GIT_INDEX_FILE=$TMPIDX git read-tree "$BASE" || { rm -f "$TMPIDX"; REPLY=""; return 1; }
 	local META PATHNAME DSTMODE DSTSHA I PASS SPEC SWAP SOURCE
 	local -a RAW F ALL CLASH KEPT
@@ -16381,7 +16391,7 @@ _STAGED_TREE_FOR () {
 		done
 	done
 	REPLY=$(GIT_INDEX_FILE=$TMPIDX git write-tree)
-	rm -f "$TMPIDX"
+	_RM "$TMPIDX"
 }
 
 # Refuses a fold with nothing to fold – within the pathspec if one narrows it, since "something
@@ -28390,7 +28400,7 @@ _RESUME_EXEC () {
 		_LEAVE_PAUSED "$_AT_PROMPT"
 	fi
 	# What the exit trap would clear – an exec skips it, and the pause keeps the rest
-	[ ${#_TEMP_FILES} -gt 0 ] && rm -f "${_TEMP_FILES[@]}" 2>/dev/null
+	[ ${#_TEMP_FILES} -gt 0 ] && _RM "${_TEMP_FILES[@]}"
 	[ -n "$_JOURNAL_HELD" ] && _JOURNAL_UNLOCK "$_JOURNAL_HELD"
 	[ -n "$_SYNC_HELD" ] && _SYNC_HOLD_RELEASE
 	[ -n "$_RUN_LOCK_HELD" ] && _RUN_WORKTREE_UNLOCK
@@ -28398,7 +28408,7 @@ _RESUME_EXEC () {
 	for W in "${_TEMP_WORKTREES[@]}"; do
 		git worktree remove --force "$W" >/dev/null 2>&1
 		_LEAVE_DIR
-		rm -rf "$W"
+		_RM -r "$W"
 	done
 	cd "$_START_DIR" 2>/dev/null || cd "${$(_GIT_FACT rev-parse --path-format=absolute --git-common-dir 2>/dev/null):h}"
 	_EXEC_SELF "GIT_EDIT_EXPECT_PAUSE=$2" -- "$1"
@@ -30463,7 +30473,7 @@ if ! zparseopts -D -E -F -- {e,-edit}=OPT_EDIT {m,-message}=OPT_MESSAGE {M,-rewo
 	esac
 	exit 1
 fi
-[ -n "$PARSE_ERR" ] && rm -f "$PARSE_ERR"
+[ -n "$PARSE_ERR" ] && _RM "$PARSE_ERR"
 
 # -h/--help
 if [ ${#OPT_HELP} -gt 0 ]; then
