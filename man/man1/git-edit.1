@@ -194,6 +194,15 @@ and a split by pathspec.
 and
 .B \-\-version
 answer regardless.
+.PP
+From git 2.98 on, a run that moved the branch ends by starting git's own
+maintenance, as a
+.B git commit
+does, unless
+.B maintenance.auto
+or
+.B gc.auto
+turns it off.
 .SH MODES
 A mode or option that takes one value \(em
 .BR \-\-amend\-into ,
@@ -3768,6 +3777,14 @@ If set (or if stdout is not a terminal, or
 is
 .BR dumb ),
 output carries no ANSI escapes.
+.TP
+.BR LANG ", " LC_ALL
+With neither set, as in a desktop app's sessions, the run's own git works under
+.BR LANG=C ,
+as Homebrew's would otherwise ask macOS for the language on every start.
+Checks,
+.B \-\-exec
+commands and editors still find none set.
 .TP
 .B TMPDIR
 Where the temporary worktrees and files go, zsh's here\-documents included

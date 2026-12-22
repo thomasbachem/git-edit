@@ -174,8 +174,8 @@ _CALLER_ENV_BACK () {
 	[ ${#_CALLER_ENV} -eq 0 ] || export "${_CALLER_ENV[@]}"
 }
 
-# As `_CALLER_ENV_BACK`, git-edit's config pins out too – for an editor,
-# which an app started cold keeps for every git it later runs
+# As `_CALLER_ENV_BACK`, git-edit's config pins out too – for git's own maintenance,
+# and for an editor, which an app started cold keeps for every git it later runs
 _CALLER_ENV_FULL () {
 	unset GIT_CONFIG_PARAMETERS
 	[ -n "$_CALLER_GCP_SET" ] && export GIT_CONFIG_PARAMETERS=$_CALLER_GCP
@@ -800,6 +800,27 @@ _LEAVE_DIR () {
 	return 0
 }
 
+# Starts git's auto maintenance by the settings `git commit` asks before it does – pinned off
+# every git the run starts, it would never pack a repo only this script commits to
+# – from git 2.98 on, where a peer's rebase waits out the lock its `rerere gc` takes
+_AUTO_MAINTENANCE () {
+	[[ "$_GIT_VERSION" =~ '^git version ([0-9]+)\.([0-9]+)' ]] || return 0
+	(( match[1] > 2 || (match[1] == 2 && match[2] >= 98) )) || return 0
+	(
+		_CALLER_ENV_FULL
+		local LINE
+		local -A SET
+		for LINE in ${(f)"$(git config --type=bool-or-int --get-regexp '^(maintenance|gc)\.auto(detach)?$' 2>/dev/null)"}; do
+			SET[${LINE%% *}]=${LINE#* }
+		done
+		# Each `gc` setting read only where its `maintenance` one is unset
+		[[ "${SET[maintenance.auto]:-${SET[gc.auto]:-1}}" == (false|0|-*) ]] && return
+		[[ "${SET[maintenance.autodetach]:-${SET[gc.autodetach]:-1}}" == (false|0) ]] && LINE=--no-detach || LINE=--detach
+		git maintenance run --auto --quiet $LINE
+	) </dev/null >/dev/null 2>&1
+	return 0
+}
+
 # Runs the cleanup hook, then emits a machine-readable error trailer matching the success
 # form (`git-edit: ok …`), so a `^git-edit:` grep dispatches either outcome on one rule
 _GLOBAL_EXIT_TRAP () {
@@ -878,6 +899,9 @@ _GLOBAL_EXIT_TRAP () {
 		else
 			_EMIT_TRAILER "git-edit: error – exit code $CODE"
 		fi
+	fi
+	if [ $CODE -eq 0 ] && [ -n "$_LANDED_MOVE" ]; then
+		_AUTO_MAINTENANCE
 	fi
 }
 trap '_GLOBAL_EXIT_TRAP' EXIT
