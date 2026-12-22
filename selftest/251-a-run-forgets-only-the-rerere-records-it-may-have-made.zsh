@@ -29,11 +29,12 @@ _S251_GATE () {
 }
 # Starts a fold of `g.txt` holding <content> into main's `HEAD~2` in the background under label
 # `s-main`, gated by `$TMP/<name>.sh`, and waits up to 60 s for the gate to stall
+# – through a rebase, as one built in memory opens no rerere scope
 _S251_FOLD () {
 	# Args: <name> <content>
 	R_I=0
 	print -r -- "$2" > g.txt && git add g.txt
-	( env GIT_EDIT_NO_AUTO_OPEN=1 GIT_EDIT_ACTOR=s-main "$SELF" --amend-into="$(git rev-parse HEAD~2)" --verify="$TMP/$1.sh" -- g.txt \
+	( env GIT_EDIT_NO_AUTO_OPEN=1 GIT_EDIT_NO_REPLAY=1 GIT_EDIT_ACTOR=s-main "$SELF" --amend-into="$(git rev-parse HEAD~2)" --verify="$TMP/$1.sh" -- g.txt \
 		</dev/null >"$TMP/$1.out" 2>&1; print -r -- $? >"$TMP/$1.rc" ) &
 	until [ -e "$TMP/$1.in" ] || [ -s "$TMP/$1.rc" ] || (( ++R_I > 600 )); do sleep 0.1; done
 }

@@ -1217,7 +1217,8 @@ USAGE () {
 	ECHO_E "\e[0;94m       remote branch holds that this branch isn't known to have held. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       A name reading as two commits – a tag named like a SHA prefix or a branch – refuses.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
-	ECHO_E "\e[0;94m       proven identical commit for commit. GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk.\e[0m"
+	ECHO_E "\e[0;94m       proven identical commit for commit, and a fold that merges clean is built in memory likewise.\e[0m"
+	ECHO_E "\e[0;94m       GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk, and a fold's rebase.\e[0m"
 	ECHO_E "\e[0;94m       A run losing the race runs itself again on the new tip, up to twice, on the commits it named\e[0m"
 	ECHO_E "\e[0;94m       and reusing the checks it passed – never an --exec, a --continue, a --text - or an input\e[0m"
 	ECHO_E "\e[0;94m       read from a pipe. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
@@ -16521,10 +16522,85 @@ _REFUSE_EDITS_WRITTEN_LATER () {
 	exit 1
 }
 
+# Builds a fold in memory, no step checked out – <fixup> merged into <target>, the commits above
+# replayed onto that – and puts the new tip into `REPLY`, failing wherever the rebase is needed:
+# • A conflict, or a tip other than the fold's own tree, as where a later commit takes it back
+# • A hook a rebase runs, a signature, or a rewrite's list something waits for
+# • A merge that reads otherwise in memory – a driver or a submodule in the wrong checkout,
+#   attributes the span changes, a `diff.algorithm` replay leaves unread
+_FOLD_IN_MEMORY () {
+	# Args: <target> <tip below the fixup> <fixup>
+	local T=$1 TIP=$2 FIX=$3 KEY VALUE LINE OBJ HDR WHO TREE NEW OUT P HOOKS FMT
+	local -a TREES
+	[ -z "$GIT_EDIT_NO_REPLAY" ] && [ "$_CAPTURE_REWRITES" != true ] || return 1
+	[ "$T" = "$TIP" ] || _REPLAY_AVAILABLE || return 1
+	for LINE in ${(0)"$(git config -z --get-regexp '^(diff\.algorithm|commit\.gpgsign|merge\..*\.driver|hook\..*\.event)$' 2>/dev/null)"}; do
+		KEY=${LINE%%$'\n'*} VALUE=${LINE#*$'\n'}
+		case $KEY in
+			diff.algorithm)  [ "$VALUE" = histogram ] || return 1 ;;
+			commit.gpgsign)  [[ "${VALUE:l}" == (false|no|off|0|) ]] || return 1 ;;
+			hook.*)          [[ "$VALUE" == (pre-rebase|prepare-commit-msg|post-commit|) ]] && return 1 ;;
+			*)               return 1 ;;
+		esac
+	done
+	HOOKS=$(_GIT_FACT rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || return 1
+	for P in pre-rebase prepare-commit-msg post-commit; do [ -x "$HOOKS/$P" ] && return 1; done
+	# Told by what it prints, as a match ending `grep` early fails the pipeline
+	[ -z "$(git diff-tree -r --no-renames "$TIP" "$FIX" 2>/dev/null | \
+		LC_ALL=C grep -m1 -E '^:(160000|[0-7]+ 160000) |[/[:blank:]]\.gitattributes"?$')" ] || return 1
+	[ "$T" = "$TIP" ] || [ -z "$(git rev-list -1 "$T..$TIP" -- ':(top,glob)**/.gitattributes' 2>/dev/null)" ] || return 1
+
+	# The target's own object with its tree and committer replaced, so its author
+	# line and message keep their bytes – one holding any other header is left alone
+	OBJ=$(git cat-file commit "$T" 2>/dev/null; print -n x)
+	OBJ=${OBJ%x} HDR=${OBJ%%$'\n\n'*} P=""
+	for LINE in "${(@f)HDR}"; do
+		case $LINE in
+			tree\ *)     TREES+=("${LINE#tree }") ;;
+			parent\ *)   P=${LINE#parent } ;;
+			author\ *)   WHO=$LINE ;;
+			committer\ *) ;;
+			*)           return 1 ;;
+		esac
+	done
+	# Its parent's tree – git's empty one below a root, a shallow clone's boundary having neither
+	if [ -n "$P" ]; then
+		LINE=$(git rev-parse -q --verify "$P^{tree}" 2>/dev/null) || return 1
+	else
+		LINE=$(git hash-object -t tree /dev/null) || return 1
+	fi
+	TREES+=("$LINE" "$(git rev-parse -q --verify "$FIX^{tree}" 2>/dev/null)")
+	TREE=${TREES[3]}
+	if [ "$T" != "$TIP" ]; then
+		OUT=$(git --attr-source="$TIP" merge-tree --write-tree --merge-base="$TIP" "$T" "$FIX" 2>/dev/null) || return 1
+		TREE=${OUT%%$'\n'*}
+	fi
+	[ -n "$TREE" ] && [ "$TREE" != "${TREES[1]}" ] && [ "$TREE" != "${TREES[2]}" ] || return 1
+	OUT=$(git var GIT_COMMITTER_IDENT 2>/dev/null) || return 1
+	[ -n "$P" ] && WHO="parent $P"$'\n'$WHO
+	NEW=$(print -rn -- "tree $TREE"$'\n'"$WHO"$'\n'"committer $OUT"$'\n\n'"${OBJ#*$'\n\n'}" | \
+		git hash-object -t commit -w --stdin 2>/dev/null) || return 1
+	if [ "$T" = "$TIP" ]; then
+		PRINT_CMD "git hash-object -t commit -w -> ${NEW:0:7} # the fold made in ${T:0:7}"
+		REPLY=$NEW
+		return 0
+	fi
+
+	_REPLAY_ONTO "$NEW" "$T" "$TIP" || return 1
+	OUT=$REPLY
+	[ "$(git rev-parse -q --verify "$OUT^{tree}" 2>/dev/null)" = "${TREES[3]}" ] || return 1
+	FMT='%an%x00%ae%x00%ad%x00%e%x00%B%x00'
+	cmp -s <(git log --reverse --date=raw --format="$FMT" "$T..$TIP" 2>/dev/null) \
+	       <(git log --reverse --date=raw --format="$FMT" "$NEW..$OUT" 2>/dev/null) || return 1
+	PRINT_CMD "git merge-tree --write-tree --merge-base=${TIP:0:7} ${T:0:7} ${FIX:0:7} -> ${NEW:0:7} # the fold made in ${T:0:7}"
+	_PRINT_REPLAYED "$T" "$OUT" "$(git rev-list --count "$T..$TIP" 2>/dev/null)"
+	REPLY=$OUT
+}
+
 # Folds currently-staged changes from the main index (or a `--tree` composed apart from it) into
 # a target commit, leaving unstaged files alone – fixup plus autosquash in one operation,
-# snapshotting the source as a fixup object, running the autosquash isolated and CAS-updating
-# the ref against the pre-op tip
+# snapshotting the source as a fixup object, built in memory or by an autosquash run isolated,
+# and CAS-updating the ref against the pre-op tip
 GIT_AMEND_INTO () {
 	local TARGET=$AMEND_INTO_TARGET
 
@@ -16767,12 +16843,16 @@ GIT_AMEND_INTO () {
 	FIXUP_COMMIT=$(git commit-tree "$STAGED_TREE" -p "$FIXUP_PARENT" -m "fixup! $TARGET_SUBJECT" </dev/null) || exit 1
 	PRINT_CMD "git write-tree + commit-tree -> ${FIXUP_COMMIT:0:7} # fixup! object, branch untouched"
 
+	# Built in memory where it can be, the worktree then at the new tip for the checks
+	local BUILT=""
+	_FOLD_IN_MEMORY "$TARGET_FULL" "$FIXUP_PARENT" "$FIXUP_COMMIT" && BUILT=$REPLY
+
 	# Step 2: isolated worktree at the fixup commit object
 	local WT
 	WT=$(MKTEMP_DIR git-edit-amend-into) || exit 1
 	rmdir "$WT"
 	_CLEANUP_HOOK="git worktree remove --force ${(q-)WT} 2>/dev/null; rm -rf ${(q-)WT}"
-	_WORKTREE_ADD "$WT" "$FIXUP_COMMIT" quiet || exit 1
+	_WORKTREE_ADD "$WT" "${BUILT:-$FIXUP_COMMIT}" quiet || exit 1
 	_LINK_WORKTREE_EXTRAS "$WT"
 
 	cd "$WT" || exit 1
@@ -16802,10 +16882,13 @@ awk -v fix="$GIT_EDIT_FOLD_FIXUP" -v tgt="$GIT_EDIT_FOLD_TARGET" '
 SEQEOF
 	chmod +x "$SEQ"
 	local REBASE_CMD="GIT_EDIT_FOLD_FIXUP=$FIXUP_COMMIT GIT_EDIT_FOLD_TARGET=$TARGET_FULL GIT_SEQUENCE_EDITOR=${(q-)$(_SH_WORD "$SEQ")} GIT_EDITOR=true git -c commit.cleanup=verbatim -c rerere.enabled=true -c rerere.autoUpdate=false -c rebase.updateRefs=false -c advice.mergeConflict=false -c advice.resolveConflict=false -c rebase.instructionFormat= $_CAPTURE_PINS rebase $_CAPTURE_EXEC --no-autosquash --no-autostash --interactive $REBASE_BASE"
-	PRINT_CMD "$REBASE_CMD" 90
-	_RERERE_SCOPE_BEGIN
-	_REBASE_FIRST_RUN "$REBASE_CMD"
-	local RC=$?
+	local -i RC=0
+	if [ -z "$BUILT" ]; then
+		PRINT_CMD "$REBASE_CMD" 90
+		_RERERE_SCOPE_BEGIN
+		_REBASE_FIRST_RUN "$REBASE_CMD"
+		RC=$?
+	fi
 	local _EMPTIED_TARGET=""
 	(( RC == 2 )) && _REFUSE_EMPTIED_TARGET "$WT" "$FIXUP_COMMIT" "${AMEND_OLD_SHA:-$TARGET_FULL}" "$STAGED_TREE" && RC=$REPLY
 	# A stop of a fold replacing or adding lines resolves itself where each conflicted file holds every
@@ -27542,6 +27625,34 @@ _REPLAY_AVAILABLE () {
 	[ "$_REPLAY_PROBED" = yes ]
 }
 
+# Replays <from>..<tip> onto <base> in memory and puts the rebuilt tip into `REPLY`,
+# failing where this git has no replay or a merge conflicts
+_REPLAY_ONTO () {
+	# Args: <base> <from> <tip>
+	_REPLAY_AVAILABLE || return 1
+	# Onto a transient ref of its own, the branch never named to a command whose default may move it
+	# – one an interrupted run left behind is swept once its process is gone
+	_GC_KILLED_RUN_REFS
+	local TMPREF="refs/git-edit/replay-$$" OUT
+	local -a FIELDS
+	git update-ref "$TMPREF" "$1" 2>/dev/null || return 1
+	_TEMP_REFS+=("$TMPREF")
+	# Attributes as <tip> holds them, never the checkout's own, edits and all
+	OUT=$( export LC_ALL=C GIT_ATTR_SOURCE="$3"; git replay "${_REPLAY_FLAGS[@]}" --advance "$TMPREF" "$2..$3" 2>/dev/null )
+	git update-ref -d "$TMPREF" 2>/dev/null
+	_TEMP_REFS=("${(@)_TEMP_REFS:#$TMPREF}")
+	# "update <ref> <new> <old>" – the third field is the rebuilt tip
+	FIELDS=(${=OUT%%$'\n'*})
+	REPLY=${FIELDS[3]}
+	[ -n "$REPLY" ]
+}
+
+# Names the replay that rebuilt <n> commits above <from>
+_PRINT_REPLAYED () {
+	# Args: <from> <new tip> <n>
+	PRINT_CMD "git replay --advance replay-$$ ${1:0:7}..HEAD -> ${2:0:7} # replayed $3 commit(s) in one pass"
+}
+
 # Rebuilds a linear `$1..HEAD` in one `git replay` pass where the walk below spawns two
 # gits per commit – a 250-deep reword drops from ~3s to ~0.3s, and the result is taken
 # only once every replayed commit carries its original's tree, author and message
@@ -27563,23 +27674,8 @@ _REPLAY_REBUILD () {
 	OLD=("${OLD[@]%% *}")
 	# The walk seeds its map at `PREV_OLD`, so the span has to rise from there
 	[ "$BASE" = "$(git rev-parse "$PREV_OLD" 2>/dev/null)" ] || return 1
-	_REPLAY_AVAILABLE || return 1
-	# Replayed onto a transient ref of its own, so the branch is never named
-	# to a command that could move it, whatever a later git makes the default
-	# – a ref an interrupted run left behind is swept once its process is gone
-	_GC_KILLED_RUN_REFS
-	local TMPREF="refs/git-edit/replay-$$"
-	git update-ref "$TMPREF" "$PREV_NEW" 2>/dev/null || return 1
-	_TEMP_REFS+=("$TMPREF")
-	local OUT
-	OUT=$( export LC_ALL=C; git replay "${_REPLAY_FLAGS[@]}" --advance "$TMPREF" "$FROM..${2:-HEAD}" 2>/dev/null )
-	git update-ref -d "$TMPREF" 2>/dev/null
-	_TEMP_REFS=("${(@)_TEMP_REFS:#$TMPREF}")
-	# "update <ref> <new> <old>" – the third field is the rebuilt tip
-	local FIRST=${OUT%%$'\n'*}
-	FIELDS=(${=FIRST})
-	local NEW_TIP=${FIELDS[3]}
-	[ -z "$NEW_TIP" ] && return 1
+	_REPLAY_ONTO "$PREV_NEW" "$FROM" "${2:-HEAD}" || return 1
+	local NEW_TIP=$REPLY
 	# The proof: both spans dump identical, commit for commit
 	local FMT='%T%x00%an%x00%ae%x00%aI%x00%B%x00'
 	cmp -s <(git log --reverse --format="$FMT" "$FROM..${2:-HEAD}" 2>/dev/null) \
@@ -27587,7 +27683,7 @@ _REPLAY_REBUILD () {
 	local -a NEW
 	NEW=("${(@f)$(git rev-list --reverse "$PREV_NEW..$NEW_TIP" 2>/dev/null)}")
 	[ ${#NEW[@]} -ne ${#OLD[@]} ] && return 1
-	PRINT_CMD "git replay --advance ${TMPREF#refs/git-edit/} ${FROM:0:7}..HEAD -> ${NEW_TIP:0:7} # replayed ${#OLD[@]} commit(s) in one pass"
+	_PRINT_REPLAYED "$FROM" "$NEW_TIP" ${#OLD[@]}
 	local i
 	for (( i=1; i<=${#OLD[@]}; i++ )); do
 		_RECORD_REWRITE "${OLD[$i]}" "${NEW[$i]}"

@@ -10,14 +10,14 @@ _ST_SCENARIO "\e[1;96m[222] a run that can no longer land stops, and a pause win
 local S_C1 S_C2 S_G S_TIP S_MOVED S_WT S_OLD S_PEER S_SIDE S_L S_WTS
 local -i S_N
 
-# Writes `<dir>/git`, stalling a run's first `rebase` until `<dir>/go` is there
+# Writes `<dir>/git`, stalling a run's first `rebase` or `replay` until `<dir>/go` is there
 # – `<dir>/in` saying it got there – so a peer can act while the run replays
 _S222_STALL_GIT () {
 	# Args: <dir>
 	mkdir -p "$1"
 	{
 		print -r -- '#!/bin/sh'
-		print -r -- "case \" \$* \" in *\" rebase \"*) if [ -e ${(q)1}/arm ]; then mv ${(q)1}/arm ${(q)1}/in; ${(q)TMP}/st-hold ${(q)1}/go; fi ;; esac"
+		print -r -- "case \" \$* \" in *\" rebase \"*|*\" replay --\"*) if [ -e ${(q)1}/arm ]; then mv ${(q)1}/arm ${(q)1}/in; ${(q)TMP}/st-hold ${(q)1}/go; fi ;; esac"
 		print -r -- "exec ${(q)commands[git]} \"\$@\""
 	} > "$1/git"
 	chmod +x "$1/git"

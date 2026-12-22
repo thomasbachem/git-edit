@@ -39,7 +39,7 @@ Or clone the repo and add the folder to your `PATH`, e.g. by adding this line to
 export PATH="$PATH:/your/path/to/git-edit"
 ```
 
-Either way `man git-edit` works right away. Needs `zsh` and `git` 2.31 or later – `--snapshot` needs 2.40, and `git replay` (2.44+) rebuilds linear spans in one pass where it exists, never required.
+Either way `man git-edit` works right away. Needs `zsh` and `git` 2.31 or later – `--snapshot` needs 2.40, and `git replay` (2.44+) rebuilds linear spans in one pass and clean folds in memory where it exists, never required.
 
 ## Telling your agent to use it
 

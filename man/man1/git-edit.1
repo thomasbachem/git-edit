@@ -504,6 +504,24 @@ so only earlier steps pause \(em and the final one where that resolution would
 leave its commit empty. A pause carries any name but one holding a newline; a fold
 that would pause over one refuses instead, naming it, with nothing landed.
 .IP
+A fold that merges clean is built in memory, no commit checked out on the way,
+the commits above its target through one \fBgit replay\fR (git 2.44+), each as a
+rebase would build it. The rebase runs where the fold conflicts, and where the
+repository has what only a rebase honors: a
+.BR pre\-rebase ,
+.B prepare\-commit\-msg
+or
+.B post\-commit
+hook, a
+.B post\-rewrite
+hook or notes told to follow rewrites,
+.BR commit.gpgSign ,
+a merge driver, or a
+.B diff.algorithm
+other than histogram \(em or where the fold changes a submodule or a
+.IR .gitattributes ,
+or a commit above its target changes the latter.
+.IP
 The completion summary names the folded paths, ten at most and how many
 more, verifies what landed, counts commits a conflict resolution left empty
 (the rebase drops them) and notes a tip that a resolution of yours made differ
@@ -3811,7 +3829,7 @@ interactive pauses.
 .TP
 .B GIT_EDIT_NO_REPLAY
 If set, the plumbing modes rebuild descendants one \fBcommit\-tree\fR at a time
-instead of in one proven \fBgit replay\fR pass.
+instead of in one proven \fBgit replay\fR pass, and a fold runs its rebase.
 .TP
 .B GIT_EDIT_NO_SELF_RESOLVE
 If set, the stops of a fold's, a squash's, a placement's, a move's or an
