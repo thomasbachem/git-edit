@@ -376,7 +376,11 @@ Commits older than \fItarget\fR replay right before it, in their order, as it
 was built on them \(em the fold keeping \fItarget\fR's authorship, and its
 message where \fB\-\-text\fR, \fB\-m\fR or a marker brings none.
 It takes the plumbing path when the selection is a contiguous, merge\-free
-range into its oldest commit.
+range into its oldest commit. Any other that merges clean is built in memory,
+as a clean fold is, its rebase running where a fold's does (see
+.BR \-\-amend\-into )
+and for \fB\-m\fR, a \fB\-C\fR path, a history's first commit going into a
+later one, or so many commits squashed over a short span that it is faster.
 Given neither \fB\-\-text\fR nor \fB\-m\fR, the message follows the markers it
 folds in, as git's autosquash does: an \fBamend!\fR commit naming the target
 takes the place of its message, a \fBsquash!\fR one adds its body, as does
@@ -3829,7 +3833,7 @@ interactive pauses.
 .TP
 .B GIT_EDIT_NO_REPLAY
 If set, the plumbing modes rebuild descendants one \fBcommit\-tree\fR at a time
-instead of in one proven \fBgit replay\fR pass, and a fold runs its rebase.
+instead of in one proven \fBgit replay\fR pass, and a fold or squash runs its rebase.
 .TP
 .B GIT_EDIT_NO_SELF_RESOLVE
 If set, the stops of a fold's, a squash's, a placement's, a move's or an

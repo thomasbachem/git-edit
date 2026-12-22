@@ -94,7 +94,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	REORDER_NEW_HEAD REORDER_REF RESET_DONE \
 	RESET_KEPT RESET_LOCKED RESET_SPARSE RESOLVE_SCAN_MAX RESUME_ABSORBS RESUME_FLAG RESUME_GD RESUME_GOT RESUME_HEAD RESUME_STRAY \
 	RESUME_WT_GD RESYNCED S SCRIPT_INITIAL_HEAD SELFTEST_DIR SELFTEST_JOBS SELFTEST_SCOPE SHA STANDALONE_GOT STANDALONE_OPT STEP_FROM STEP_TO \
-	SPLIT_NEW_HEAD SPLIT_REF SPLIT_TARGET SQUASH_HAS_EQUALS ST STATE_ACTION STATE_ACTOR SUBJECT_APART SUBJECT_GOT SUBJECT_VALUE \
+	SPLIT_NEW_HEAD SPLIT_REF SPLIT_TARGET SQUASH_BUILT SQUASH_HAS_EQUALS ST STATE_ACTION STATE_ACTOR SUBJECT_APART SUBJECT_GOT SUBJECT_VALUE \
 	STATE_ALLOW_MODE_CHANGE STATE_ALLOW_PUSHED STATE_AMENDED STATE_BELOW STATE_BRANCH STATE_CAPTURE STATE_CAUGHT STATE_DEPTH STATE_DROPPED STATE_FILES \
 	STATE_FIXUP STATE_FOLD STATE_FORK STATE_HEAD_WITH_FIXUP STATE_MAINDIR STATE_MARKED STATE_MESSAGE \
 	STATE_MODE_STRAY STATE_MOVED STATE_NO_VERIFY STATE_OPERATION STATE_ORIG_HEAD STATE_PATHSPECS STATE_PLACED \
@@ -1217,8 +1217,8 @@ USAGE () {
 	ECHO_E "\e[0;94m       remote branch holds that this branch isn't known to have held. GIT_EDIT_NO_RESOLVE=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       A name reading as two commits – a tag named like a SHA prefix or a branch – refuses.\e[0m"
 	ECHO_E "\e[0;94m       Plumbing modes rebuild a linear span in one 'git replay' pass (git 2.44+), kept only once\e[0m"
-	ECHO_E "\e[0;94m       proven identical commit for commit, and a fold that merges clean is built in memory likewise.\e[0m"
-	ECHO_E "\e[0;94m       GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk, and a fold's rebase.\e[0m"
+	ECHO_E "\e[0;94m       proven identical commit for commit, and a clean fold or squash is built in memory likewise.\e[0m"
+	ECHO_E "\e[0;94m       GIT_EDIT_NO_REPLAY=1 keeps the commit-by-commit walk, and a fold's and squash's rebase.\e[0m"
 	ECHO_E "\e[0;94m       A run losing the race runs itself again on the new tip, up to twice, on the commits it named\e[0m"
 	ECHO_E "\e[0;94m       and reusing the checks it passed – never an --exec, a --continue, a --text - or an input\e[0m"
 	ECHO_E "\e[0;94m       read from a pipe. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
@@ -11738,6 +11738,79 @@ GIT_REBASE_SQUASH () {
 	_REBASE_FROM_START "LC_ALL=C sed -i.git-edit$SED_SCRIPT" "$TEXT_FILE" "${OPT_MESSAGE:+real}" "${CMD[@]}"
 }
 
+# Builds a squash in memory, as `GIT_REBASE_SQUASH` orders it – each run of kept commits replayed
+# at once, each other one merged into its target – and puts the new tip into `REPLY`, failing
+# where it takes the rebase, as a conflict or `-m`'s editor does, or ends off the tip's content
+_SQUASH_IN_MEMORY () {
+	# Reads `COMMITS`, `TARGET`, `_SQUASH_GROUPS` and `ORIG_HEAD`
+	local FIRST=${COMMITS[1]} BASE AT FROM="" UPTO="" LINE C T M PICK=""
+	local -a SPAN GONE F
+	local -A INTO TAKEN
+	(( ${#OPT_MESSAGE} + ${#OPT_DIR} )) && return 1
+	_REWRITE_CONSUMED && return 1
+	if [ -n "$_SQUASH_GROUPS" ]; then
+		_SQUASH_GROUP_TARGETS
+		for T in "${reply[@]}"; do
+			_SQUASH_GROUP_OF "$T"
+			INTO[$T]="${reply[*]}"
+			GONE+=("${reply[@]}")
+		done
+	elif [ "$FIRST" = "$TARGET" ]; then
+		GONE=("${(@)COMMITS[2,-1]}")
+		INTO[$TARGET]="${GONE[*]}"
+	else
+		# A named target's older commits go to its place, the oldest picked there, the rest folded into it
+		PICK=$FIRST
+		GONE=("${(@)COMMITS:#$TARGET}")
+		INTO[$TARGET]="${(@)COMMITS[2,-1]}"
+	fi
+	BASE=$(git rev-parse -q --verify "$FIRST^" 2>/dev/null)
+	SPAN=("${(@f)$(git rev-list --reverse --parents "$ORIG_HEAD" ${BASE:+"^$BASE"} 2>/dev/null)}")
+	# Each commit squashed takes a dozen git calls, so many over a short span go by the rebase, faster
+	(( ${#GONE} * 5 <= ${#SPAN} + 5 )) || return 1
+	[ -n "$PICK" ] && FIRST=$BASE
+	[ -n "$FIRST" ] && _IN_MEMORY_OK "$FIRST" "$ORIG_HEAD" "${GONE[@]}" || return 1
+	for C in "${GONE[@]}"; do TAKEN[$C]=1; done
+	AT=$BASE
+	for LINE in "${SPAN[@]}" ""; do
+		F=(${=LINE})
+		C=${F[1]}
+		(( ${#F} < 3 )) || return 1
+		if [ -n "$C" ] && (( ! ${+TAKEN[$C]} )) && { [ -z "$PICK" ] || [ "$C" != "$TARGET" ]; }; then
+			[ -n "$UPTO" ] || FROM=${F[2]}
+			UPTO=$C
+			(( ${+INTO[$C]} )) || continue
+		fi
+		# The run up to here, as it stands where nothing below it changed
+		if [ -n "$UPTO" ]; then
+			if [ "$FROM" = "$AT" ]; then
+				AT=$UPTO
+			else
+				[ -n "$AT" ] && _REPLAYED_ALIKE "$AT" "$FROM" "$UPTO" || return 1
+				AT=$REPLY
+			fi
+			UPTO=""
+		fi
+		[ -n "$C" ] && (( ${+INTO[$C]} )) || continue
+		if [ -n "$PICK" ]; then
+			_REPLAYED_ALIKE "$AT" "$BASE" "$PICK" || return 1
+			AT=$REPLY
+		fi
+		F=(${=INTO[$C]})
+		for M in "${F[@]}"; do
+			if [ -n "$TEXT_VALUE" ] && [ "$M" = "${F[-1]}" ]; then
+				_AMENDED_IN_MEMORY "$AT" "$M" "$ORIG_HEAD" "$TEXT_VALUE"$'\n' || return 1
+			else
+				_AMENDED_IN_MEMORY "$AT" "$M" "$ORIG_HEAD" || return 1
+			fi
+			AT=$REPLY
+		done
+	done
+	[ "$AT" != "$ORIG_HEAD" ] && _SAME_TREE "$AT" "$ORIG_HEAD" || return 1
+	PRINT_CMD "git merge-tree + git replay -> ${AT:0:7} # ${#GONE} commit(s) squashed in memory"
+	REPLY=$AT
+}
+
 # Puts into `REPLY` how many commits a drop or squash left empty and its rebase dropped, and into
 # `reply` each as "<sha> <subject>" – the caller named the others, so only these go unasked
 # • Matched by authorship and subject, which a rebase keeps as it changes every SHA – a subject
@@ -16522,18 +16595,16 @@ _REFUSE_EDITS_WRITTEN_LATER () {
 	exit 1
 }
 
-# Builds a fold in memory, no step checked out – <fixup> merged into <target>, the commits above
-# replayed onto that – and puts the new tip into `REPLY`, failing wherever the rebase is needed:
-# • A conflict, or a tip other than the fold's own tree, as where a later commit takes it back
-# • A hook a rebase runs, a signature, or a rewrite's list something waits for
-# • A merge that reads otherwise in memory – a driver or a submodule in the wrong checkout,
-#   attributes the span changes, a `diff.algorithm` replay leaves unread
-_FOLD_IN_MEMORY () {
-	# Args: <target> <tip below the fixup> <fixup>
-	local T=$1 TIP=$2 FIX=$3 KEY VALUE LINE OBJ HDR WHO TREE NEW OUT P HOOKS FMT
-	local -a TREES
-	[ -z "$GIT_EDIT_NO_REPLAY" ] && [ "$_CAPTURE_REWRITES" != true ] || return 1
-	[ "$T" = "$TIP" ] || _REPLAY_AVAILABLE || return 1
+# Tells whether a fold or squash may be built in memory – no step checked out, `git merge-tree` and
+# `git replay` in place of the rebase – with nothing about it only the rebase honors:
+# • A hook a rebase runs, a signature, or a `diff.algorithm` replay leaves unread
+# • A driver or a submodule, which would merge in the wrong checkout, or attributes that change
+_IN_MEMORY_OK () {
+	# Args: <commit it starts above> <tip> <commit whose change moves>...
+	local FROM=$1 TIP=$2 LINE KEY VALUE HOOKS P
+	shift 2
+	[ -z "$GIT_EDIT_NO_REPLAY" ] || return 1
+	[ "$FROM" = "$TIP" ] || _REPLAY_AVAILABLE || return 1
 	for LINE in ${(0)"$(git config -z --get-regexp '^(diff\.algorithm|commit\.gpgsign|merge\..*\.driver|hook\..*\.event)$' 2>/dev/null)"}; do
 		KEY=${LINE%%$'\n'*} VALUE=${LINE#*$'\n'}
 		case $KEY in
@@ -16546,15 +16617,22 @@ _FOLD_IN_MEMORY () {
 	HOOKS=$(_GIT_FACT rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || return 1
 	for P in pre-rebase prepare-commit-msg post-commit; do [ -x "$HOOKS/$P" ] && return 1; done
 	# Told by what it prints, as a match ending `grep` early fails the pipeline
-	[ -z "$(git diff-tree -r --no-renames "$TIP" "$FIX" 2>/dev/null | \
+	[ -z "$(print -rl -- "$@" | git diff-tree --stdin --root -r --no-renames --no-commit-id 2>/dev/null | \
 		LC_ALL=C grep -m1 -E '^:(160000|[0-7]+ 160000) |[/[:blank:]]\.gitattributes"?$')" ] || return 1
-	[ "$T" = "$TIP" ] || [ -z "$(git rev-list -1 "$T..$TIP" -- ':(top,glob)**/.gitattributes' 2>/dev/null)" ] || return 1
+	[ "$FROM" = "$TIP" ] || [ -z "$(git rev-list -1 "$FROM..$TIP" -- ':(top,glob)**/.gitattributes' 2>/dev/null)" ]
+}
 
-	# The target's own object with its tree and committer replaced, so its author
-	# line and message keep their bytes – one holding any other header is left alone
-	OBJ=$(git cat-file commit "$T" 2>/dev/null; print -n x)
-	OBJ=${OBJ%x} HDR=${OBJ%%$'\n\n'*} P=""
-	for LINE in "${(@f)HDR}"; do
+# Puts <commit> amended by <other>'s change into `REPLY`, merged in memory as a rebase's `fixup`
+# merges it – <commit> itself where that brings nothing new – failing on a conflict, on a result
+# as its parent has it, and on a header a rebase would treat its own way
+_AMENDED_IN_MEMORY () {
+	# Args: <commit> <other> <tip whose attributes count> [<message>]
+	local AT=$1 OTHER=$2 OBJ LINE P="" WHO TREE OUT
+	local -a TREES HOW
+	# Its own object with tree and committer replaced, so the author line and message keep their bytes
+	OBJ=$(git cat-file commit "$AT" 2>/dev/null; print -n x)
+	OBJ=${OBJ%x}
+	for LINE in "${(@f)${OBJ%%$'\n\n'*}}"; do
 		case $LINE in
 			tree\ *)     TREES+=("${LINE#tree }") ;;
 			parent\ *)   P=${LINE#parent } ;;
@@ -16569,29 +16647,59 @@ _FOLD_IN_MEMORY () {
 	else
 		LINE=$(git hash-object -t tree /dev/null) || return 1
 	fi
-	TREES+=("$LINE" "$(git rev-parse -q --verify "$FIX^{tree}" 2>/dev/null)")
-	TREE=${TREES[3]}
-	if [ "$T" != "$TIP" ]; then
-		OUT=$(git --attr-source="$TIP" merge-tree --write-tree --merge-base="$TIP" "$T" "$FIX" 2>/dev/null) || return 1
+	TREES+=("$LINE")
+	HOW=(${(f)"$(git rev-parse "$OTHER^" "$OTHER^{tree}" 2>/dev/null)"})
+	(( ${#HOW} == 2 )) || return 1
+	if [ "${HOW[1]}" = "$AT" ]; then
+		TREE=${HOW[2]}
+	else
+		OUT=$(git --attr-source="$3" merge-tree --write-tree --merge-base="${HOW[1]}" "$AT" "$OTHER" 2>/dev/null) || return 1
 		TREE=${OUT%%$'\n'*}
 	fi
-	[ -n "$TREE" ] && [ "$TREE" != "${TREES[1]}" ] && [ "$TREE" != "${TREES[2]}" ] || return 1
+	[ -n "$TREE" ] && [ "$TREE" != "${TREES[2]}" ] || return 1
+	REPLY=$AT
+	(( $# < 4 )) && [ "$TREE" = "${TREES[1]}" ] && return 0
 	OUT=$(git var GIT_COMMITTER_IDENT 2>/dev/null) || return 1
 	[ -n "$P" ] && WHO="parent $P"$'\n'$WHO
-	NEW=$(print -rn -- "tree $TREE"$'\n'"$WHO"$'\n'"committer $OUT"$'\n\n'"${OBJ#*$'\n\n'}" | \
-		git hash-object -t commit -w --stdin 2>/dev/null) || return 1
+	OBJ=${OBJ#*$'\n\n'}
+	(( $# < 4 )) || OBJ=$4
+	REPLY=$(print -rn -- "tree $TREE"$'\n'"$WHO"$'\n'"committer $OUT"$'\n\n'"$OBJ" | git hash-object -t commit -w --stdin 2>/dev/null)
+	[ -n "$REPLY" ]
+}
+
+# Replays <from>..<tip> onto <base> as `_REPLAY_ONTO` does, failing too
+# where a commit came out under another author, date or message, or not at all
+_REPLAYED_ALIKE () {
+	# Args: <base> <from> <tip>
+	local FMT='%an%x00%ae%x00%ad%x00%e%x00%B%x00' NEW
+	_REPLAY_ONTO "$1" "$2" "$3" || return 1
+	NEW=$REPLY
+	cmp -s <(git log --reverse --date=raw --format="$FMT" "$2..$3" 2>/dev/null) \
+	       <(git log --reverse --date=raw --format="$FMT" "$1..$NEW" 2>/dev/null) || return 1
+	# Before git 2.54 one left empty stays, which a rebase drops – told by fewer changing anything
+	if [[ "$_GIT_VERSION" =~ '^git version 2\.([0-9]+)\.' ]] && (( match[1] < 54 )); then
+		[ "$(git rev-list --count "$2..$3" -- :/ 2>/dev/null)" = "$(git rev-list --count "$1..$NEW" -- :/ 2>/dev/null)" ] || return 1
+	fi
+	REPLY=$NEW
+}
+
+# Builds a fold in memory – <fixup> merged into <target>, the commits above replayed onto that –
+# and puts the new tip into `REPLY`, failing wherever the rebase is needed, a conflict, say,
+# or a tip other than the fold's own tree, as where a later commit takes it back
+_FOLD_IN_MEMORY () {
+	# Args: <target> <tip below the fixup> <fixup>
+	local T=$1 TIP=$2 FIX=$3 NEW OUT
+	[ "$_CAPTURE_REWRITES" != true ] && _IN_MEMORY_OK "$T" "$TIP" "$FIX" || return 1
+	_AMENDED_IN_MEMORY "$T" "$FIX" "$TIP" && [ "$REPLY" != "$T" ] || return 1
+	NEW=$REPLY
 	if [ "$T" = "$TIP" ]; then
 		PRINT_CMD "git hash-object -t commit -w -> ${NEW:0:7} # the fold made in ${T:0:7}"
 		REPLY=$NEW
 		return 0
 	fi
-
-	_REPLAY_ONTO "$NEW" "$T" "$TIP" || return 1
+	_REPLAYED_ALIKE "$NEW" "$T" "$TIP" || return 1
 	OUT=$REPLY
-	[ "$(git rev-parse -q --verify "$OUT^{tree}" 2>/dev/null)" = "${TREES[3]}" ] || return 1
-	FMT='%an%x00%ae%x00%ad%x00%e%x00%B%x00'
-	cmp -s <(git log --reverse --date=raw --format="$FMT" "$T..$TIP" 2>/dev/null) \
-	       <(git log --reverse --date=raw --format="$FMT" "$NEW..$OUT" 2>/dev/null) || return 1
+	_SAME_TREE "$OUT" "$FIX" || return 1
 	PRINT_CMD "git merge-tree --write-tree --merge-base=${TIP:0:7} ${T:0:7} ${FIX:0:7} -> ${NEW:0:7} # the fold made in ${T:0:7}"
 	_PRINT_REPLAYED "$T" "$OUT" "$(git rev-list --count "$T..$TIP" 2>/dev/null)"
 	REPLY=$OUT
@@ -32076,11 +32184,14 @@ else
 	PRINT_ACTION "Merging %s -> %t" "$TARGET" "${COMMITS[@]:#$TARGET}"
 fi
 _CONFIRM_REWRITE
-_PREPARE_RUN_WORKTREE "$ORIG_HEAD" git-edit-auto-iso
+# A squash built in memory where it can be, its worktree then at the new tip for the checks
+SQUASH_BUILT=""
+[[ "$ACTION" == "squash" ]] && _SQUASH_IN_MEMORY && SQUASH_BUILT=$REPLY
+_PREPARE_RUN_WORKTREE "${SQUASH_BUILT:-$ORIG_HEAD}" git-edit-auto-iso
 cd "$WORKTREE_DIR" || { PRINT_ERR "Cannot enter $WORKTREE_DIR"; exit 1; }
 if [[ "$ACTION" == "drop" ]]; then
 	GIT_REBASE_DROP
-else
+elif [ -z "$SQUASH_BUILT" ]; then
 	GIT_REBASE_SQUASH
 fi
 _LAND_REBASE "$WORKTREE_DIR" "refs/heads/$ORIG_BRANCH" "$ORIG_HEAD" "$ACTION" "$COMMIT" "$TARGET" "${COMMITS[@]}"
