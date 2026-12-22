@@ -11967,7 +11967,7 @@ _REFUSE_DISSOLVED () {
 				continue
 			fi
 			# "<commit> <line>" a line each, `-` one older than the target, an empty entry last
-			BLAMED=(${(f)"$(git blame --porcelain -L "${H[1]},+$COUNT" ${BASE:+$BASE..}"$NEW" -- "$FILE" 2>/dev/null | \
+			BLAMED=(${(f)"$(git blame --no-textconv --ignore-revs-file= --porcelain -L "${H[1]},+$COUNT" ${BASE:+$BASE..}"$NEW" -- "$FILE" 2>/dev/null | \
 				LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; ln = $3 }
 					$0 == "boundary" { b[sha] = 1 }
 					/^\t/ { n++; S[n] = sha; L[n] = ln }
@@ -12357,7 +12357,7 @@ _PRINT_TIP_SOURCES () {
 			fi
 			# "<commit> <line> <line in it>" a line each, `-` for one older
 			# than the replay – an empty last entry ends the final run
-			BLAMED=(${(f)"$(git -C "$WT" blame --porcelain -L "${H[1]},+$COUNT" ${BASE:+$BASE..}"$NEW" -- "$FILE" 2>/dev/null | \
+			BLAMED=(${(f)"$(git -C "$WT" blame --no-textconv --ignore-revs-file= --porcelain -L "${H[1]},+$COUNT" ${BASE:+$BASE..}"$NEW" -- "$FILE" 2>/dev/null | \
 				LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; src = $2; ln = $3 }
 					$0 == "boundary" { b[sha] = 1 }
 					/^\t/ { n++; S[n] = sha; L[n] = ln; O[n] = src }
@@ -12417,13 +12417,13 @@ _TIP_LOST_AT () {
 	local O Y
 	local -i FROM=0 I
 	# Where each line came from in the tip's history, and its line there
-	for O in ${(f)"$(git -C "$WT" blame --porcelain -L "$2,+$3" ${BASE:+$BASE..}"$OLD" -- "$1" 2>/dev/null | \
+	for O in ${(f)"$(git -C "$WT" blame --no-textconv --ignore-revs-file= --porcelain -L "$2,+$3" ${BASE:+$BASE..}"$OLD" -- "$1" 2>/dev/null | \
 		LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; src = $2 }
 			$0 == "boundary" { b[sha] = 1 }
 			/^\t/ { print ((sha in b) ? "-" : sha), src }')"}; do
 		if [ "${O%% *}" = - ]; then
 			# The last of the replay's commits holding it, the next one dropping it
-			Y=$(git -C "$WT" blame --porcelain --reverse -L "${O#* },+1" "$BASE..$NEW" -- "$1" 2>/dev/null | \
+			Y=$(git -C "$WT" blame --no-textconv --ignore-revs-file= --porcelain --reverse -L "${O#* },+1" "$BASE..$NEW" -- "$1" 2>/dev/null | \
 				LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 { print $1; exit }')
 			I=1
 			[ -n "$Y" ] && I=$(( ${RANK[$Y]:-0} + 1 ))
@@ -12444,7 +12444,7 @@ _TIP_KEPT_AT () {
 	# Args: <file> <line in the target's parent>
 	local Y R
 	[ -n "$BASE" ] && [ -n "$2" ] || return 1
-	Y=$(git -C "$WT" blame --porcelain --reverse -L "$2,+1" "$BASE..$OLD" -- "$1" 2>/dev/null | \
+	Y=$(git -C "$WT" blame --no-textconv --ignore-revs-file= --porcelain --reverse -L "$2,+1" "$BASE..$OLD" -- "$1" 2>/dev/null | \
 		LC_ALL=C awk '$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 { print $1; exit }')
 	[ -n "$Y" ] && R=$(git -C "$WT" rev-list --reverse --ancestry-path "$Y..$OLD" 2>/dev/null | head -1)
 	[ -n "$R" ] || return 1
@@ -18385,7 +18385,7 @@ _MOVE_EDGE_SIDE () {
 	done
 	(( J <= ${#HO} )) || return 1
 	# Its new side the one commit's lines, which its own change replaced the old side with
-	for LINE in ${(f)"$(git -C "$WT" blame --porcelain -L "$(( L + 1 )),$(( R - 1 ))" "$REV" -- "$P" 2>/dev/null)"}; do
+	for LINE in ${(f)"$(git -C "$WT" blame --no-textconv --ignore-revs-file= --porcelain -L "$(( L + 1 )),$(( R - 1 ))" "$REV" -- "$P" 2>/dev/null)"}; do
 		[[ "$LINE" =~ '^[0-9a-f]{40,64} [0-9]+ [0-9]+' ]] || continue
 		[ -z "$OWN" ] || [ "$OWN" = "${LINE%% *}" ] || return 1
 		OWN=${LINE%% *}
@@ -18701,7 +18701,7 @@ _MOVE_OWNER () {
 	local -a C=("${@:5}") BL
 	REPLY=""
 	(( ${#C} == 1 )) && { REPLY=${C[1]}; return 0; }
-	BL=(${(f)"$(git -C "$1" blame --porcelain -L "$4,$4" "$2" -- "$3" 2>/dev/null)"})
+	BL=(${(f)"$(git -C "$1" blame --no-textconv --ignore-revs-file= --porcelain -L "$4,$4" "$2" -- "$3" 2>/dev/null)"})
 	(( ${#BL} )) && (( ${C[(Ie)${BL[1]%% *}]} )) || return 1
 	REPLY=${BL[1]%% *}
 }
@@ -24223,7 +24223,7 @@ _EDIT_PUT_BACK () {
 		[ -n "$LOST" ] && _REPLAY_CLEAN "$SHA" "$O" || continue
 		# Where it adds them, the tip's lines it wrote holding one, each counted once
 		for P in ${(0)"$(git diff-tree -z --root -r --no-commit-id --name-only --no-renames --diff-filter=AM "$SHA" 2>/dev/null)"}; do
-			for LINE in ${(f)"$(git blame --porcelain "$E..$NEW" -- "$P" 2>/dev/null | LC_ALL=C awk -v want="$SHA" '
+			for LINE in ${(f)"$(git blame --no-textconv --ignore-revs-file= --porcelain "$E..$NEW" -- "$P" 2>/dev/null | LC_ALL=C awk -v want="$SHA" '
 				NR == FNR { lost[$0]++; next }
 				$1 ~ /^[0-9a-f]+$/ && length($1) >= 40 && NF >= 3 { sha = $1; ln = $3; next }
 				/^\t/ && sha == want && lost[substr($0, 2)] > 0 { lost[substr($0, 2)]--; print ln }' <(print -r -- "$LOST") -)"}; do
