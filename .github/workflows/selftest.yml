@@ -1,6 +1,7 @@
 # Runs git-edit's end-to-end suite as its release test, every leg side by side – for each push to
 # main or a `ci/…` branch, each pull request or by hand
-# • Linux: the default git, SHA-256 with reftable, Debian 12's git, the oldest supported (2.31.8)
+# • Linux: the default git, SHA-256 with reftable, Debian 12's and 13's git, the oldest supported
+#   (2.31.8) – Debian 13's 2.47 for `git replay` as it was before 2.53 and 2.54 changed it
 # • macOS: the default git run serially, as a plain `--selftest` is, in 3 slices, and the C locale
 #   in 2 – each cut by `selftest-slice.zsh` to about equal time
 name: selftest
@@ -57,10 +58,14 @@ jobs:
         if: failure()
         run: grep -h -A6 '  FAIL' "$RUNNER_TEMP/suite.log" | cut -c1-300 | head -300
   debian:
-    name: linux – Debian 12 git
+    name: linux – Debian ${{ matrix.debian }} git
     runs-on: ubuntu-24.04
-    container: debian:12
+    container: debian:${{ matrix.debian }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: [12, 13]
     env:
       LANG: C.UTF-8
     steps:

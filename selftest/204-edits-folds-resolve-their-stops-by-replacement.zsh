@@ -184,7 +184,7 @@ for RR_I in {1..6}; do _ST_PZ_C "n$RR_I.txt" $RR_I "RR10 c$RR_I"; done
 if [[ "$(LC_ALL=C command git replay -h 2>&1)" == *--advance* ]]; then
 	RR_REAL=${commands[git]}
 	mkdir -p "$TMP/rr10-shim"
-	printf '#!/bin/sh\ncase " $* " in *" replay "*" --advance "*) if [ -e "%s/rr10-arm" ]; then rm -f "%s/rr10-arm"; : > "%s/rr10-in"; "%s/st-hold" "%s/rr10-go"; fi ;; esac\nexec "%s" "$@"\n' \
+	printf '#!/bin/sh\ncase " $* " in *" replay "*"--advance "*) if [ -e "%s/rr10-arm" ]; then rm -f "%s/rr10-arm"; : > "%s/rr10-in"; "%s/st-hold" "%s/rr10-go"; fi ;; esac\nexec "%s" "$@"\n' \
 		"$TMP" "$TMP" "$TMP" "$TMP" "$TMP" "$RR_REAL" > "$TMP/rr10-shim/git"
 	chmod +x "$TMP/rr10-shim/git"
 	: >| "$TMP/rr10-arm"
