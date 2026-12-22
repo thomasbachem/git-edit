@@ -128,7 +128,7 @@ done
 unset _V
 
 # Released version – bumped together with the `v<version>` tag it ships under
-GIT_EDIT_VERSION="1.12.0"
+GIT_EDIT_VERSION="1.13.0"
 
 # No locale set, as in a desktop app, is `C` for the run – else every start of a git linked to
 # gettext, as Homebrew's is, asks macOS for the language, nearly doubling the time it takes
