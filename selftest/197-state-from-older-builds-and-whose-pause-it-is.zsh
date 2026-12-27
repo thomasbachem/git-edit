@@ -136,7 +136,7 @@ print -r -- "${SO_LINE%%$'\t'*}"$'\tso_agent' > .git/git-edit-journal
 _ST_PZ_C c.txt c "SO5 C"
 print -r -- "$EPOCHSECONDS refs/heads/main $(git rev-parse HEAD~1) $(git rev-parse HEAD) commit"$'\tso-peer' >> .git/git-edit-journal
 _S197_RUN "so agent" --undo
-_ST_OUT_HAS "past another caller's run, its own is named" 'Your own last run (reword '
+_ST_OUT_HAS "past another caller's run, its own is named" 'Your own last run on main (reword '
 
 # A journal lock naming a pid alone, as an older build wrote it, held by a live process past the
 # 60 s wait is broken – one younger still counts as live, as a pause worktree's lock shows at once

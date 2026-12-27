@@ -1857,7 +1857,8 @@ and
 take on a pause, another
 .B GIT_EDIT_ACTOR
 caller made \(em a parallel session's, or one of your own under another
-label. A resume journals under the pause's own label.
+label \(em or one on a branch this checkout does not have out. A resume
+journals under the pause's own label.
 .TP
 .B \-\-tree=\fItree\-ish\fR
 With
@@ -2228,7 +2229,8 @@ or neither labeled) is never waited for, as only its
 .B \-\-continue
 or
 .B \-\-abort
-ends it. Nor is one an older git\-edit wrote before pauses recorded their
+ends it \(em bar one under that label another checkout started, which may be
+another agent's. Nor is one an older git\-edit wrote before pauses recorded their
 label, which any caller may resume.
 .IP
 Only the run's first check waits, before it takes any lock or worktree; a
@@ -2298,6 +2300,16 @@ the verify flags, the allow flags and
 refuses, naming what it got.
 It acts on the pause as it stands once it holds the pause's worktree: one
 another resume took to a later stop meanwhile refuses, kept for the next.
+.IP
+With
+.B GIT_EDIT_ACTOR
+set, it runs in the checkout that started the pause, one that has its branch
+out, or the pause's own worktree, and refuses in any other, naming those, as do
+.B \-\-skip
+and
+.BR \-\-abort :
+agents of one session share its label, so the pause may be another's. A person
+at a terminal takes one up from anywhere.
 .TP
 .B \-\-abort
 Cancel a paused operation. The branch never moved and staged changes were
@@ -2312,7 +2324,10 @@ resume landed the operation meanwhile. A resume that died holds nothing.
 .B \-\-undo
 Revert the last completed operation's ref move, compare\-and\-swap guarded
 (refused if the branch has moved on since). The journal is the repository's,
-so its last operation can be a parallel session's on any branch: with
+so its last operation can be a parallel session's or agent's on any branch. So
+a run on a branch this checkout does not have out, or on another checkout's
+detached HEAD, is refused, whoever asks, naming the run, the checkout that has
+its branch out, and the last run on the branch here. With
 .B GIT_EDIT_ACTOR
 set, a run made under another label, or none, is refused too. A placement
 flag or
@@ -2531,8 +2546,8 @@ git edit \-\-carry              # as the land names it
 .B \-\-status
 Report the in\-flight operation and whose it is (or the last completed one) in
 the trailer grammar \(em for an agent or session re\-entering mid\-operation.
-With none in flight, the last run, where it is the caller's, comes with its
-undo and the steps its raw
+With none in flight, the last run, where it is the caller's and on the branch
+here, comes with its undo and the steps its raw
 .B "git update\-ref"
 form leaves, as under
 .BR \-\-undo .
@@ -2650,6 +2665,7 @@ git\-edit: paused \(en <operation> <sha> in <worktree>; then 'git edit --continu
 git\-edit: paused \(en verify failed at <sha> in <worktree>; output in <path>; then 'git edit --continue' (re-verify), '--no-verify --continue' (apply anyway), or 'git edit --abort'
 git\-edit: paused \(en mode change at <sha> in <worktree>; then 'git edit --continue' (re-check), '--allow-mode-change --continue' (apply anyway), or 'git edit --abort'
 git\-edit: paused \(en <operation> <sha> is <label>'s[ ("<name>")], not yours: leave it to that caller, or wait for it ('--allow-other-actor' takes it on)
+git\-edit: paused \(en <operation> <sha> is another checkout's, under your label: resume or cancel it from <dir> if you paused it, else leave it, or wait for it
 git\-edit: paused \(en a pause with no operation on record is <label>'s[ ("<name>")], not yours: leave it to that caller, or clear it with 'git edit --abort --allow-other-actor'
 .RE
 .fi
@@ -3739,6 +3755,20 @@ So parallel sessions stay apart with no setup. A Claude Code subagent shares
 its session's id, while Codex's, opencode's and Antigravity's subagents each
 have their own. Set empty, it leaves the run unlabeled.
 .IP
+Agents sharing a label are told apart by the branch they work on, so give each
+that runs beside another a branch and a worktree of its own:
+.BR \-\-undo ,
+.BR \-\-continue ,
+.B \-\-skip
+and
+.B \-\-abort
+then leave the others' runs alone. Two in one checkout count as one caller,
+whose
+.B \-\-undo
+takes back the last run of either, and whose whole\-file
+.B \-\-commit
+may take back what the other landed there.
+.IP
 Any character but letters, digits,
 .B _
 and
@@ -3768,8 +3798,8 @@ refuses, as it does a state file cut short to where it names neither its
 label nor its operation. The
 journal records the label too, for
 .B \-\-undo
-to refuse a labeled caller another's run, naming the caller's own last run
-and, where its branch still stands on it, the
+to refuse a labeled caller another's run, naming the caller's own last run on
+the branch here and, where that still stands on it, the
 .B "git update\-ref"
 its landing printed, which still takes it back \(em and for the
 .BR \-\-commit / \-\-whole

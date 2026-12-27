@@ -160,14 +160,14 @@ GIT_EDIT_ACTOR=zr4b _ST_RUN -M --text "ZR4 F by b" HEAD
 git checkout -q main
 GIT_EDIT_ACTOR=zr4a _ST_RUN --undo
 _ST_EQ "an undo blocked by a peer's run refuses" "$RC:$(git rev-parse HEAD)" "1:$ZR_A"
-_ST_OUT_HAS "naming the caller's own run" 'Your own last run (reword .*) is still where main stands'
+_ST_OUT_HAS "naming the caller's own run" 'Your own last run on main (reword .*) is still where it stands'
 _ST_OUT_HAS "and the command taking it back, writing the undo's reflog message" "^    git update-ref -m 'git edit: undo reword .* \[zr4a\]' refs/heads/main $ZR_T $ZR_A\$"
 _ST_OUT_LACKS "never a branch having moved on" 'having moved on'
 GIT_EDIT_ACTOR=zr4c _ST_RUN --undo
 _ST_OUT_HAS "a caller with no run on record is told so" 'No run of yours is on record to take back'
 _ZR_C z.txt "ZR4 Z" z
 GIT_EDIT_ACTOR=zr4a _ST_RUN --undo
-_ST_OUT_HAS "and one whose branch moved on since is sent to a rewrite" 'Your own last run (reword .*) no longer moves back by ref, main having moved on since'
+_ST_OUT_HAS "and one whose branch moved on since is sent to a rewrite" 'Your own last run on main (reword .*) no longer moves back by ref, the branch having moved on since'
 
 # A squash on the rebase path names the commit its target became, not the one it replaced
 _ST_PZ_NEW zr6

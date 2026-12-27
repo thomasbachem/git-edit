@@ -1192,12 +1192,12 @@ USAGE () {
 	ECHO_E "\e[0;94m       --allow-pushed                  Rewrite commits already on a remote\e[0m"
 	ECHO_E "\e[0;94m       --allow-new-path                Let --amend-into or -s=auto fold a path into a commit that predates it\e[0m"
 	ECHO_E "\e[0;94m       --allow-mode-change             Let a commit, fold or --continue take a file-mode change\e[0m"
-	ECHO_E "\e[0;94m       --allow-other-actor             Take on another GIT_EDIT_ACTOR caller's run or pause\e[0m"
+	ECHO_E "\e[0;94m       --allow-other-actor             Take on another GIT_EDIT_ACTOR caller's run or pause, or another checkout's\e[0m"
 	ECHO_E ""
 	ECHO_E "\e[0;94m       Standalone:\e[0m"
 	ECHO_E "\e[0;94m       --continue | --abort            Resume or cancel the paused operation\e[0m"
 	ECHO_E "\e[0;94m       --skip                          With --onto or --land: resume past the paused commit\e[0m"
-	ECHO_E "\e[0;94m       --undo                          Take back the last run, the checkout following\e[0m"
+	ECHO_E "\e[0;94m       --undo                          Take back the last run, asked for on its own branch, the checkout following\e[0m"
 	ECHO_E "\e[0;94m       --status                        The pause in flight and whose it is, else the last run – and a checkout left behind\e[0m"
 	ECHO_E "\e[0;94m       --carry[=<old tip>]             Bring the checkout along to what landed, your edits merged onto it\e[0m"
 	ECHO_E "\e[0;94m       --selftest[=<ids>]              Run the end-to-end suite, or just those scenarios\e[0m"
@@ -1240,6 +1240,8 @@ USAGE () {
 	ECHO_E "\e[0;94m                           '--allow-mode-change --continue' (apply anyway), or 'git edit --abort'\e[0m"
 	ECHO_E "\e[0;94m         git-edit: paused – <operation> <sha> is <label>'s[ (\"<name>\")], not yours: leave it to that caller,\e[0m"
 	ECHO_E "\e[0;94m                           or wait for it ('--allow-other-actor' takes it on)\e[0m"
+	ECHO_E "\e[0;94m         git-edit: paused – <operation> <sha> is another checkout's, under your label: resume or cancel it\e[0m"
+	ECHO_E "\e[0;94m                           from <dir> if you paused it, else leave it, or wait for it\e[0m"
 	ECHO_E "\e[0;94m         git-edit: paused – a pause with no operation on record is <label>'s[ (\"<name>\")], not yours:\e[0m"
 	ECHO_E "\e[0;94m                           leave it to that caller, or clear it with 'git edit --abort --allow-other-actor'\e[0m"
 }
@@ -4801,7 +4803,11 @@ _REBASE_STEP () {
 # none – the newest that is no undo's own record, so a further undo takes back the run before, nor
 # repeats the ref, old and new of a later one an undo recorded – an older build's line for a move
 # another run journaled from the reflog meanwhile
+# • With <ref>, the caller's own newest on it, `refs/heads/` being any branch
+#   – to a caller without a label whoever's, as `--undo` takes it there
 _UNDO_PICK () {
+	# Args: [<ref>]
+	local BY
 	local -i I
 	local -a F
 	local -A UNDONE
@@ -4813,14 +4819,64 @@ _UNDO_PICK () {
 			continue
 		fi
 		(( ${+UNDONE[${F[2]}:${F[3]}:${F[4]}]} )) && continue
+		if [ -n "$1" ]; then
+			[ "${F[2]}" = "$1" ] || [[ "$1" == refs/heads/ && "${F[2]}" == refs/heads/* ]] || continue
+			BY=""
+			[[ "${ALL[I]}" == *$'\t'* ]] && BY=${ALL[I]##*$'\t'}
+			# One journaled before labels were kept as given holds the mapped one alone
+			[ -z "$_ACTOR_ID" ] || [ "$BY" = "$_ACTOR_ID" ] || [[ -n "$_ACTOR_MAPPED" && "$BY" == "$_ACTOR" ]] || continue
+		fi
 		REPLY=$I
 		return 0
 	done
 }
 
-# Reverts the last journaled ref move, CAS-guarded – refuses where the branch has moved
-# since, whose later commit or rewrite would otherwise be discarded, and a run made under another
-# label than the caller's, as every session and worktree appends to the one journal
+# Names the caller's own last run on the branch out here as a refused undo does, with the command
+# taking it back – or the rewrite, where the branch moved on since – and fails for none there,
+# never naming one elsewhere, which another agent of the session may have made
+_SAY_OWN_RUN_HERE () {
+	local WHAT HERE=$(_GIT_FACT -C "$_START_DIR" symbolic-ref -q HEAD 2>/dev/null)
+	local -a F
+	_UNDO_PICK "${HERE:=HEAD}"
+	(( REPLY )) || return 1
+	F=(${=${ALL[REPLY]%%$'\t'*}})
+	WHAT="${${_ACTOR_ID:+Your own last run}:-The last run} on ${HERE#refs/heads/} ($(_LIT "${F[5,-1]}"))"
+	if [ "$(git rev-parse -q --verify "$HERE" 2>/dev/null)" != "${F[4]}" ]; then
+		# One on a detached HEAD may be another checkout's
+		[ "$HERE" != HEAD ] || return 1
+		ECHO_E "\e[0;31m  $WHAT no longer moves back by ref, the branch having moved on since – take it back with a rewrite of its own: -d a commit it added, -M a reword back, -s a split together.\e[0m" >&2
+		return 0
+	fi
+	ECHO_E "\e[0;31m  $WHAT is still where it stands, so the command its landing printed takes it back, the ref alone:\e[0m" >&2
+	ECHO_E "\e[0;31m    $(_LIT "$(_UNDO_REF_CMD "$HERE" "${F[3]}" "${F[4]}" "${F[5,-1]}")")\e[0m" >&2
+	_RAW_UNDO_STEPS "$HERE" "${F[3]}" "${F[4]}" "${F[5,-1]}" >&2
+}
+
+# Refuses an undo of another checkout's run – naming it, by which whoever made
+# it knows it, and where it goes back, then the caller's own on the branch here
+_REFUSE_UNDO_ELSEWHERE () {
+	# Args: <its ref> <its new tip> <its label> <its caller's label>
+	local ON=${1#refs/heads/} WHAT=$3 WHO=$4 CO
+	# A commit's label holds no name for it
+	[ "$WHAT" = commit ] && WHAT+=" $(git log -1 --format='%h "%s"' "$2" 2>/dev/null)"
+	[ -n "$WHO" ] && [ "$WHO" != "$_ACTOR_ID" ] && WHAT+=" by $WHO"
+	_NOT_HERE "$1"
+	PRINT_ERR "The last run (${WHAT% }) moved $REPLY – nothing was undone"
+	if [ "$1" = HEAD ]; then
+		ECHO_E "\e[0;31m  If that is the one you mean, undo it in the checkout it ran in – with --allow-other-actor where that has a branch out by now.\e[0m" >&2
+	elif ! git rev-parse -q --verify "$1" >/dev/null 2>&1; then
+		ECHO_E "\e[0;31m  $ON is gone since, so nothing takes that one back.\e[0m" >&2
+	elif CO=$(_BRANCH_CHECKOUT "$1") && [ -d "$CO" ]; then
+		ECHO_E "\e[0;31m  If that is the one you mean, undo it in $ON's checkout, $(_LIT "$CO")${_ACTOR_ID:+ – and if another agent of your session made it, leave it}.\e[0m" >&2
+	else
+		ECHO_E "\e[0;31m  If that is the one you mean, --allow-other-actor takes it back from here, as no checkout has $ON out${_ACTOR_ID:+ – and if another agent of your session made it, leave it}.\e[0m" >&2
+	fi
+	_SAY_OWN_RUN_HERE
+}
+
+# Reverts the last journaled ref move, CAS-guarded – refuses where the branch has moved since,
+# whose later commit or rewrite it would discard, and another checkout's or another label's
+# run, as every session and worktree appends to the one journal
 GIT_UNDO () {
 	local JF=$(_JOURNAL_FILE_PATH)
 	if [ -z "$JF" ] || [ ! -s "$JF" ]; then
@@ -4853,8 +4909,12 @@ GIT_UNDO () {
 	local NEW=$(print -r -- "$LAST" | awk '{print $4}')
 	local LABEL=$(print -r -- "$LAST" | cut -d' ' -f5-)
 
+	# Another checkout's is refused below, a pause on its branch that one's to finish
+	local AWAY=""
+	[ ${#OPT_ALLOW_OTHER_ACTOR} -eq 0 ] && _ELSEWHERE "$REF" && AWAY=1
+
 	# Only a pause on the branch it would move is in the way, whose landing the undo would strand
-	if _STATE_EXISTS; then
+	if [ -z "$AWAY" ] && _STATE_EXISTS; then
 		local SF=$(_STATE_FILE_PATH)
 		local SB=$(LC_ALL=C sed -n 's/^branch=//p' "$SF" 2>/dev/null | head -1)
 		if [ -z "$SB" ] || [ "$SB" = "$REF" ]; then
@@ -4884,30 +4944,21 @@ GIT_UNDO () {
 	# An unlabeled caller, a person at a terminal, has no label to tell its own run by
 	if [ -n "$_ACTOR_ID" ] && [ "$RUN_ACTOR" != "$_ACTOR_ID" ] && [ ${#OPT_ALLOW_OTHER_ACTOR} -eq 0 ]; then
 		PRINT_ERR "The last operation ($LABEL) is another caller's – refusing to take it back"
-		# The caller's own newest run, never skipped to – where its ref still holds what
-		# it landed, on another branch say, the inverse its landing printed still applies
-		local OWN=""
-		for (( I = I - 1; I >= 1; I-- )); do
-			CAND=${ALL[I]}
-			[[ "$CAND" == *$'\t'* ]] || continue
-			[[ "${CAND##*$'\t'}" == "$_ACTOR_ID" || ( -n "$_ACTOR_MAPPED" && "${CAND##*$'\t'}" == "$_ACTOR" ) ]] || continue
-			F=(${=${CAND%%$'\t'*}})
-			[ "${F[5]}" = undo ] && continue
-			OWN=$CAND
-			break
-		done
-		local WHO="It ran as $(_LIT "${RUN_ACTOR:-an unlabeled caller}"), this undo as $(_LIT "$_ACTOR_ID")." MINE=$(_LIT "${F[5,-1]}")
-		local OTHER="--allow-other-actor takes back that caller's run instead, not yours."
-		if [ -z "$OWN" ]; then
-			ECHO_E "\e[0;31m  $WHO No run of yours is on record to take back – $OTHER\e[0m" >&2
-		elif [ "$(git rev-parse -q --verify "${F[2]}" 2>/dev/null)" = "${F[4]}" ]; then
-			ECHO_E "\e[0;31m  $WHO Your own last run ($MINE) is still where $(_LIT "${F[2]#refs/heads/}") stands, so the command its landing printed takes it back, the ref alone:\e[0m" >&2
-			ECHO_E "\e[0;31m    $(_LIT "$(_UNDO_REF_CMD "${F[2]}" "${F[3]}" "${F[4]}" "${F[5,-1]}")")\e[0m" >&2
-			_RAW_UNDO_STEPS "${F[2]}" "${F[3]}" "${F[4]}" "${F[5,-1]}" >&2
-			ECHO_E "\e[0;31m  $OTHER\e[0m" >&2
-		else
-			ECHO_E "\e[0;31m  $WHO Your own last run ($MINE) no longer moves back by ref, $(_LIT "${F[2]#refs/heads/}") having moved on since – take it back with a rewrite of its own: -d a commit it added, -M a reword back, -s a split together. $OTHER\e[0m" >&2
+		ECHO_E "\e[0;31m  It ran as $(_LIT "${RUN_ACTOR:-an unlabeled caller}"), this undo as $(_LIT "$_ACTOR_ID").\e[0m" >&2
+		# The caller's own is named, never skipped to
+		if ! _SAY_OWN_RUN_HERE; then
+			local ON=""
+			_UNDO_PICK refs/heads/
+			(( REPLY )) && ON=${${=ALL[REPLY]}[2]#refs/heads/}
+			ECHO_E "\e[0;31m  No run of yours is on record to take back${ON:+ here – the last under your label moved $ON, so undo it where $ON is out if you made it}.\e[0m" >&2
 		fi
+		ECHO_E "\e[0;31m  --allow-other-actor takes back that caller's run instead, not yours.\e[0m" >&2
+		exit 1
+	fi
+
+	# One no label tells from the caller's – another agent's of its session, or any to a person
+	if [ -n "$AWAY" ]; then
+		_REFUSE_UNDO_ELSEWHERE "$REF" "$NEW" "$LABEL" "$RUN_ACTOR"
 		exit 1
 	fi
 
@@ -5711,7 +5762,7 @@ GIT_STATUS_REPORT () {
 		PRINT_TEXT "In-flight operation: %s ($TGT_WORD %s, branch %s)" 33 "${${STATE_PLACE_LABEL:+placement – $STATE_PLACE_LABEL}:-${${STATE_ACTION:-$STATE_OPERATION}:-unknown}}" "$TGT_LIST" "${STATE_BRANCH:-unknown}"
 		# Whose it is, as the resume guard reads it – another label's,
 		# or one cut short, has its trailer then no step to take there
-		local OWNER="" FOREIGN=""
+		local OWNER="" FOREIGN="" PAUSE_AT=""
 		_PAUSE_FOREIGN && FOREIGN=$REPLY
 		# From the state as read, which a landing clearing the file meanwhile leaves nameless
 		_PAUSE_OWNER =(print -r -- "$_STATE_READ")
@@ -5719,6 +5770,10 @@ GIT_STATUS_REPORT () {
 		if [ "$FOREIGN" = cut ]; then
 			OWNER="an unknown caller's"
 			PRINT_TEXT "Paused by %s run – its state file names neither caller nor operation, cut short, say – so not yours to resume: leave it to whoever paused it." 33 "an unknown caller's"
+		elif [ "$FOREIGN" = elsewhere ]; then
+			OWNER=$WHOSE
+			PAUSE_AT=$(_BRANCH_CHECKOUT "$STATE_BRANCH") && [ -d "$PAUSE_AT" ] || PAUSE_AT=$STATE_WORKTREE
+			PRINT_TEXT "Paused by %s run under your label – if you paused it, resume or cancel it from %s, else leave it to the agent of your session that did." 33 "$WHOSE" "$PAUSE_AT"
 		elif [ -n "$FOREIGN" ]; then
 			OWNER=$WHOSE
 			PRINT_TEXT "Paused by %s run – not yours to resume: leave it to that caller, or wait for it." 33 "$WHOSE"
@@ -5841,7 +5896,11 @@ GIT_STATUS_REPORT () {
 				# A placement's name holds its anchor already
 				_PAUSE_NAME
 				[ -n "$STATE_PLACE_LABEL" ] || REPLY+=" ${STATE_TARGET:0:7}"
-				_EMIT_TRAILER "git-edit: paused – $REPLY is $OWNER, not yours: leave it to that caller, or wait for it ('--allow-other-actor' takes it on)"
+				if [ -n "$PAUSE_AT" ]; then
+					_EMIT_TRAILER "git-edit: paused – $REPLY is $OWNER, under your label: resume or cancel it from $PAUSE_AT if you paused it, else leave it, or wait for it"
+				else
+					_EMIT_TRAILER "git-edit: paused – $REPLY is $OWNER, not yours: leave it to that caller, or wait for it ('--allow-other-actor' takes it on)"
+				fi
 				_STATUS_EMITTED=true
 			elif [ "$STATUS_MODE" = "true" ]; then
 				EMIT_MODE_PAUSED "$STATE_MODE_STRAY" "$STATE_WORKTREE"
@@ -5896,16 +5955,18 @@ GIT_STATUS_REPORT () {
 	else
 		local JF=$(_JOURNAL_FILE_PATH)
 		if [ -n "$JF" ] && [ -s "$JF" ]; then
-			local LAST=$(tail -1 "$JF")
+			local LAST=$(tail -1 "$JF") ON=""
 			LAST=${LAST%$'\t'*}
-			PRINT_TEXT "No operation in flight. Last completed: %s (%s → %s)" 32 "$(print -r -- "$LAST" | cut -d' ' -f5-)" "$(print -r -- "$LAST" | awk '{print substr($3,1,7)}')" "$(print -r -- "$LAST" | awk '{print substr($4,1,7)}')"
+			# Its branch where another checkout has it out, as `--undo` refuses that one from here
+			_ELSEWHERE "${${=LAST}[2]}" && ON=" on ${${${=LAST}[2]}#refs/heads/}"
+			PRINT_TEXT "No operation in flight. Last completed$ON: %s (%s → %s)" 32 "$(print -r -- "$LAST" | cut -d' ' -f5-)" "$(print -r -- "$LAST" | awk '{print substr($3,1,7)}')" "$(print -r -- "$LAST" | awk '{print substr($4,1,7)}')"
 			# Its undo, the caller's own as `--undo` takes it, with what a raw one leaves to do – while
 			# the ref holds what it landed, or sits back where it started, taken back outside git-edit
 			local CUR
 			local -a ALL F
 			ALL=("${(@f)$(<"$JF")}")
 			_UNDO_PICK
-			if (( REPLY && REPLY == ${#ALL} )) && [[ -z "$_ACTOR_ID" || "${ALL[REPLY]}" == *$'\t'"$_ACTOR_ID" ]]; then
+			if (( REPLY && REPLY == ${#ALL} )) && [ -z "$ON" ] && [[ -z "$_ACTOR_ID" || "${ALL[REPLY]}" == *$'\t'"$_ACTOR_ID" ]]; then
 				F=(${=${ALL[REPLY]%%$'\t'*}})
 				CUR=$(git rev-parse -q --verify "${F[2]}" 2>/dev/null)
 				if [ "$CUR" = "${F[4]}" ]; then
@@ -10361,10 +10422,11 @@ _ECHO_INFLIGHT_STEP () {
 	fi
 }
 
-# Tells whose the pause <state file> holds is into `REPLY`, as the wait reads it – `own`,
-# `other` for another caller's, or `any` for one predating labels, which any caller may resume –
-# one predating `actor_id` by its `actor` line, and one naming neither caller nor operation,
-# cut short or still being written, another's to a labeled caller
+# Tells whose the pause <state file> holds is into `REPLY`, as the wait reads it
+# – `own`, `other` for another caller's or, under one label, another checkout's, likely
+# another agent's of its session, or `any` for one predating labels, which any caller may
+# resume – one predating `actor_id` by its `actor` line, and one naming neither caller
+# nor operation, cut short or still being written, another's to a labeled caller
 _PAUSE_WHOSE () {
 	# Args: <state file>
 	local LINE=$(LC_ALL=C grep -a '^actor=' "$1" 2>/dev/null | tail -1) ID=$(LC_ALL=C grep -a '^actor_id=' "$1" 2>/dev/null | tail -1)
@@ -10384,7 +10446,7 @@ _PAUSE_WHOSE () {
 	elif [ "$LINE" = "$_ACTOR" ]; then
 		LINE=$_ACTOR_ID
 	fi
-	[ "$LINE" = "$_ACTOR_ID" ] && REPLY=own
+	[ "$LINE" = "$_ACTOR_ID" ] && { [ -z "$_ACTOR_ID" ] || ! _PAUSE_ELSEWHERE "$1"; } && REPLY=own
 	return 0
 }
 
@@ -10550,6 +10612,44 @@ _PAUSE_OWNER () {
 	[ -n "$ID" ] && LINE=${ID#actor_id=}
 	NAME=${NAME#actor_name=}
 	REPLY="${${LINE:+$LINE's}:-an unlabeled caller's}${NAME:+ (\"$NAME\")}"
+	# One under the caller's own label by where it is, as that label would name the caller
+	if [ -n "$_ACTOR_ID" ] && [ "$LINE" = "$_ACTOR_ID" ] && _PAUSE_ELSEWHERE "$1"; then
+		REPLY="another checkout's"
+	fi
+	return 0
+}
+
+# Tells whether a run on <ref> is another checkout's, this one having another branch out or none
+# – the one thing telling apart the agents of a session, whose shells share its label
+# • Never for a tag, which no checkout has out – while a run on a detached HEAD, journaled
+#   as one on `HEAD`, is another's to a checkout with a branch out
+# • A pause's own worktree and the checkout that started it count as the
+#   branch's, whatever they have out by now
+# • Read where the caller stands, as a run may ask from its own temp worktree
+_ELSEWHERE () {
+	# Args: <ref> [<pause worktree> <checkout that started the pause>]
+	local TOP D HERE=$(_GIT_FACT -C "$_START_DIR" symbolic-ref -q HEAD 2>/dev/null)
+	[[ "$1" == (HEAD|refs/heads/*) ]] && [ "$1" != "${HERE:-HEAD}" ] || return 1
+	if [ -n "$2$3" ] && TOP=$(_GIT_FACT -C "$_START_DIR" rev-parse --show-toplevel 2>/dev/null); then
+		for D in "${@[2,3]}"; do [ -n "$D" ] && [ "$TOP" -ef "$D" ] && return 1; done
+	fi
+	return 0
+}
+
+# As `_ELSEWHERE`, of the pause <state file> holds
+_PAUSE_ELSEWHERE () {
+	# Args: <state file>
+	local K
+	local -a V
+	for K in branch worktree maindir; do V+=("$(LC_ALL=C sed -n "s/^$K=//p" "$1" 2>/dev/null | tail -1)"); done
+	_ELSEWHERE "${V[@]}"
+}
+
+# Puts into `REPLY` another checkout's branch and the one out here, as a refusal names them
+_NOT_HERE () {
+	# Args: <ref>
+	local HERE=$(_GIT_FACT -C "$_START_DIR" symbolic-ref -q HEAD 2>/dev/null)
+	REPLY="${${1#refs/heads/}/#%HEAD/a detached HEAD}, ${${HERE:+not ${HERE#refs/heads/}, the branch here}:-while this checkout has no branch out}"
 }
 
 # Names the loaded pause into `REPLY` as its caller knows it – a placement by what
@@ -10563,6 +10663,7 @@ _PAUSE_NAME () {
 # Tells whether the loaded pause is not the labeled caller's to resume or cancel, `REPLY` naming why
 # – `other` for another label's or an unlabeled run's, `cut` for a file naming neither its caller
 # nor its operation – one cut short, as one from before labels were kept held both
+# – and `elsewhere` for another checkout's, which a person resumes from anywhere
 _PAUSE_FOREIGN () {
 	REPLY=""
 	[ -n "$_ACTOR_ID" ] || return 1
@@ -10570,6 +10671,8 @@ _PAUSE_FOREIGN () {
 		REPLY=cut
 	elif [ -n "$STATE_ACTOR_SET" ] && [ "$STATE_ACTOR_ID" != "$_ACTOR_ID" ]; then
 		REPLY=other
+	elif _ELSEWHERE "$STATE_BRANCH" "$STATE_WORKTREE" "$STATE_MAINDIR"; then
+		REPLY=elsewhere
 	else
 		return 1
 	fi
@@ -31005,7 +31108,8 @@ if [ ${#OPT_VERIFY_SPAN} -gt 0 ] && [ ${#OPT_NO_VERIFY_SPAN} -gt 0 ]; then
 fi
 
 # Takes the pause's label for the resume – a labeled caller's run is its own to resume or cancel,
-# so another label refuses, as `--undo` does, while a person at a terminal may finish an agent's
+# so another label refuses, as `--undo` does, and another checkout's under the same label,
+# while a person at a terminal may finish an agent's
 _ADOPT_PAUSE_ACTOR () {
 	# Args: <continue|skip|abort>
 	# A terminal's prompt resumes the pause it showed – another run may have ended that one and taken
@@ -31020,6 +31124,16 @@ _ADOPT_PAUSE_ACTOR () {
 		if [ "$REPLY" = cut ]; then
 			PRINT_ERR "The pause's state file names neither its caller nor its operation – cut short, say – so refusing to $1 it as $_ACTOR_ID"
 			ECHO_E "\e[0;31m  Leave it to whoever paused it – or clear it with 'git edit --abort --allow-other-actor', as no run resumes a pause with no operation on record.\e[0m" >&2
+		elif [ "$REPLY" = elsewhere ]; then
+			local WHAT WHERE="" CO
+			_PAUSE_NAME
+			[ -n "$STATE_PLACE_LABEL" ] || REPLY+=" ${STATE_TARGET:0:7}"
+			WHAT=$REPLY
+			_NOT_HERE "$STATE_BRANCH"
+			PRINT_ERR "The paused $WHAT is on $REPLY – refusing to $1 it"
+			[ -d "$STATE_WORKTREE" ] && WHERE="in its worktree, $(_LIT "$STATE_WORKTREE")"
+			CO=$(_BRANCH_CHECKOUT "$STATE_BRANCH") && [ -d "$CO" ] && WHERE+="${WHERE:+, or }in ${STATE_BRANCH#refs/heads/}'s checkout, $(_LIT "$CO")"
+			ECHO_E "\e[0;31m  If you paused it, run this ${WHERE:-with --allow-other-actor, as its worktree is gone and no checkout has its branch out} – and if another agent of your session did, leave it.\e[0m" >&2
 		else
 			_PAUSE_NAME
 			PRINT_ERR "The paused $REPLY is ${${STATE_ACTOR_ID:+$STATE_ACTOR_ID's}:-an unlabeled caller's}${STATE_ACTOR_NAME:+ (\"$STATE_ACTOR_NAME\")} – refusing to $1 it as $_ACTOR_ID"

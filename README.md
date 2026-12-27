@@ -23,7 +23,7 @@ What it's good at:
 - **Being driven by an agent.** One call per intent, a closing status line to dispatch on, stale SHAs that resolve to their rewritten identity, refusals that name their fix – and guards against the ways agents fail, like staged conflict markers or a marker-less conflict read as resolved.
 - **Folding a fix into the commit that owns the lines.** `--amend-into=auto` finds it by blame, then folds in isolation – gated by your test suite, if you pass `--verify`.
 
-Pushed commits are refused unless you pass `--allow-pushed`, merge commits are rebuilt faithfully or refused but never flattened, and `git edit --undo` takes back the last operation.
+Pushed commits are refused unless you pass `--allow-pushed`, merge commits are rebuilt faithfully or refused but never flattened, and `git edit --undo`, run on its branch, takes back the last operation.
 
 Only the branch being rewritten moves. A tag or another branch left on a replaced commit is named with the command that would re-point it – unless the repo opts in a release's cut: `git config --add edit.followTag 'cut-*'` keeps each matching local tag at the cut once the run lands – on top of the commits it held as the run reorders them – while `--commit … --at=cut-v1.2.0` lands a commit as the cut's last one, the tag moving in the branch's own ref update, and `--undo` puts it back. A release's `v1.2.0`, which no pattern names, stays where it was.
 
@@ -54,7 +54,7 @@ doesn't cover, `git edit --exec -- …` – so it can't disturb another session'
 or take back what one landed.
 ```
 
-The label is what tells one session's landings from another's – unlabeled, every unlabeled run counts as yours. Claude Code, Codex, Copilot CLI, opencode, Qwen Code, Antigravity, Pi, Hermes Agent, goose, `cursor-agent`, Amp, Kiro, CodeBuddy and Muse Code give each command they run their session's id, which git-edit takes with no setup. For any other agent, export a per-session id as `GIT_EDIT_ACTOR` in the environment it runs commands in.
+The label is what tells one session's landings from another's – unlabeled, every unlabeled run counts as yours. Claude Code, Codex, Copilot CLI, opencode, Qwen Code, Antigravity, Pi, Hermes Agent, goose, `cursor-agent`, Amp, Kiro, CodeBuddy and Muse Code give each command they run their session's id, which git-edit takes with no setup. For any other agent, export a per-session id as `GIT_EDIT_ACTOR` in the environment it runs commands in. Subagents that share their session's id, as Claude Code's do, are told apart by the branch they work on, so give each its own branch and worktree.
 
 ## The modes
 
@@ -169,7 +169,7 @@ A conflict, an edit and a content split all pause the same way: the branch has n
 
 An edit or a content split re-reads the branch at `--continue`, taking along a commit that landed while you worked. A conflict resolution is built on the tip it read, so where the branch moved meanwhile its `--continue` refuses, keeping the resolution for `git edit --abort` and a redo. A rebase continued or trimmed by hand in that worktree is checked against what the run paused at, never landed blind. A squash whose resolutions add up to other than the tip's content refuses to land, naming the commits the differing lines came from – rework that one in the replay it keeps, then `--continue`. One that never paused, a `fixup!` dissolving against a later commit's content, names the ways on instead, as a fold does – never a squash into another session's landing.
 
-A repository holds one pause at a time. Another caller's run on the paused branch waits up to `--wait` (90 seconds by default) for it to clear, then runs on what it landed – or refuses as in flight. A run on another branch goes ahead beside it, waiting only where it must pause itself. A labeled caller's pause is its own: another `GIT_EDIT_ACTOR` label's `--continue` or `--abort` refuses unless `--allow-other-actor` says it is meant, and a `GIT_EDIT_ACTOR_NAME` – a session's title, say – shows beside the label wherever a message names the owner.
+A repository holds one pause at a time. Another caller's run on the paused branch waits up to `--wait` (90 seconds by default) for it to clear, then runs on what it landed – or refuses as in flight. A run on another branch goes ahead beside it, waiting only where it must pause itself. A labeled caller's pause is its own: another `GIT_EDIT_ACTOR` label's `--continue` or `--abort` refuses unless `--allow-other-actor` says it is meant, as does one under the same label from a checkout of another branch, where it may be another agent's of that session. A `GIT_EDIT_ACTOR_NAME` – a session's title, say – shows beside the label wherever a message names the owner.
 
 Where the right content is provable – the final step of a fold or a reorder, or a stop the resolutions above derive – `git edit` resolves the stop itself, and a pause it can't derive names the exact answer where one exists. A reorder only moves commits, so one that would end on another tree refuses to land, naming the files.
 
@@ -232,6 +232,7 @@ git-edit: conflict – resolve in <worktree> (<files>); then 'git edit --continu
 git-edit: paused – <operation> <sha> in <worktree>; then 'git edit --continue' or 'git edit --abort'
 git-edit: paused – verify failed at <sha> in <worktree>; output in <path>; then 'git edit --continue' (re-verify), '--no-verify --continue' (apply anyway), or 'git edit --abort'
 git-edit: paused – <operation> <sha> is <label>'s[ ("<name>")], not yours: leave it to that caller, or wait for it ('--allow-other-actor' takes it on)
+git-edit: paused – <operation> <sha> is another checkout's, under your label: resume or cancel it from <dir> if you paused it, else leave it, or wait for it
 ```
 
 `git edit -h trailer` lists the rest – a dry run, a carry, `--status`, a mode-change pause.
@@ -250,7 +251,7 @@ git -C <worktree> add <file>
 git edit --continue                          # dispatch on the fresh trailer, cascades repeat the loop
 ```
 
-**Every move is attributed.** Each reflog entry names the operation and, where `GIT_EDIT_ACTOR` holds a label such as an agent session's id, ends with ` [<label>]`. Unset, it takes the session id the calling agent gives each command it runs, where it gives one – the agents *Telling your agent to use it* names do – so their parallel sessions stay apart with no setup. Set it empty to run unlabeled. The undo journal keeps it too, so a labeled caller's `--undo` refuses another label's run unless `--allow-other-actor` says it is meant. A run cut short – signaled or killed after its branch moved – is journaled all the same, by itself or the next run.
+**Every move is attributed.** Each reflog entry names the operation and, where `GIT_EDIT_ACTOR` holds a label such as an agent session's id, ends with ` [<label>]`. Unset, it takes the session id the calling agent gives each command it runs, where it gives one – the agents *Telling your agent to use it* names do – so their parallel sessions stay apart with no setup. Set it empty to run unlabeled. The undo journal keeps it too, so a labeled caller's `--undo` refuses another label's run unless `--allow-other-actor` says it is meant, as anyone's does a run on another branch than the one checked out. A run cut short – signaled or killed after its branch moved – is journaled all the same, by itself or the next run.
 
 Look a flag up with `git edit -h <flag>` – one entry of the man page, as plain text, a long one opening with its usage lines – rather than grepping `--help`. `man git-edit` carries the rest under SCRIPTING: the pause states in full, what `rerere` replays into a later conflict, and the snapshot-map recipe for a mechanical change across many commits, which belongs in a single `--exec` rather than in one fold per commit.
 
@@ -262,12 +263,12 @@ Look a flag up with `git edit -h <flag>` – one entry of the man page, as plain
 | `--edits=<file\|json>`, `--patch=<file>`, `--put=<path>=<file>`, `--rm=<path>`, `--chmod=<path>=+x\|-x` | The inputs of `--commit` and `--amend-into`, composing your own changes on the tip – see *Committing from a shared checkout* |
 | `--whole`, `--tree=<tree-ish>`, `--snapshot` | How `--amend-into` folds – named files whole, a tree composed apart, or merged into each commit from its target up |
 | `--base=<sha>` | The commit your files rest on, in place of the landings check – with `--exec`, the tip its result was built on. With `--land`, the commit `<branch>` forked from, and with `--onto`, the commit the branch's own work starts above |
-| `--allow-pushed`, `--allow-new-path`, `--allow-mode-change`, `--allow-other-actor` | Overrides – rewrite pushed commits, fold a path into a commit that predates it, take a file-mode change, take on another caller's run or pause |
+| `--allow-pushed`, `--allow-new-path`, `--allow-mode-change`, `--allow-other-actor` | Overrides – rewrite pushed commits, fold a path into a commit that predates it, take a file-mode change, take on another caller's or checkout's run or pause |
 | `--verify=<cmd>`, `--verify-span`, `--no-verify-span`, `--no-verify` | The gate – see *Verifying what a rewrite built* |
 | `-C`, `--dir[=<path>]` | Run an edit, drop, squash or a land's replay in a kept worktree, `<repo>.git-edit` by default |
 | `--dry-run`, `--wait=<secs>`, `-y`, `--yes` | Say what would land, wait for another caller's pause (90 s by default), confirm a terminal prompt |
 | `--continue`, `--abort`, `--skip` | Resume, cancel, or resume past the paused commit (`--onto` and `--land`) |
-| `--undo`, `--status`, `--carry[=<old tip>]` | Take back the last run – report the one in flight, else the last, and the pending fixups – bring the checkout along to what landed |
+| `--undo`, `--status`, `--carry[=<old tip>]` | Take back the last run, on its own branch – report the one in flight, else the last, and the pending fixups – bring the checkout along to what landed |
 | `-h [<topic>...]`, `--version`, `--selftest[=<ids>]`, `--jobs[=<n>]` | The usage or a flag's entry, the version, the suite |
 
 Set with `git config`, per repo or globally: `edit.worktreeLink`, `edit.<path>.installCmd` and `edit.<path>.lockfile`, `edit.verifyCmd`, `edit.verifySpan`, `edit.verifyBudget` and `edit.followTag`. `GIT_EDIT_NO_AUTO_OPEN`, `GIT_EDIT_NO_RERUN`, `GIT_EDIT_NO_RESOLVE`, `GIT_EDIT_NO_REPLAY`, `GIT_EDIT_NO_SELF_RESOLVE`, `GIT_EDIT_PROGRESS`, `GIT_EDIT_WORKTREE_LINK` and `NO_COLOR` cover the same ground ad hoc – `man git-edit` has all of them. Every temp worktree reads the config your checkout reads, on a resume too – an `onbranch` include's identity or signing key, one `git config --worktree` sets and a relative `core.hooksPath` such as husky's included. A team can track the keys in a file each clone includes – `git config --add include.path ../.gitconfig` – where a local value overrides one only from below that include in `.git/config`.
