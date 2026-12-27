@@ -253,7 +253,7 @@ git edit --continue                          # dispatch on the fresh trailer, ca
 
 **Every move is attributed.** Each reflog entry names the operation and, where `GIT_EDIT_ACTOR` holds a label such as an agent session's id, ends with ` [<label>]`. Unset, it takes the session id the calling agent gives each command it runs, where it gives one – the agents *Telling your agent to use it* names do – so their parallel sessions stay apart with no setup. Set it empty to run unlabeled. The undo journal keeps it too, so a labeled caller's `--undo` refuses another label's run unless `--allow-other-actor` says it is meant, as anyone's does a run on another branch than the one checked out. A run cut short – signaled or killed after its branch moved – is journaled all the same, by itself or the next run.
 
-Look a flag up with `git edit -h <flag>` – one entry of the man page, as plain text, a long one opening with its usage lines – rather than grepping `--help`. `man git-edit` carries the rest under SCRIPTING: the pause states in full, what `rerere` replays into a later conflict, and the snapshot-map recipe for a mechanical change across many commits, which belongs in a single `--exec` rather than in one fold per commit.
+Look a flag up with `git edit -h <flag>` – one entry of the man page, as plain text, a long one opening with its usage lines – rather than grepping `--help`. `man git-edit` carries the rest under SCRIPTING: the pause states in full, what `rerere` replays into a later conflict, the snapshot-map recipe for a mechanical change across many commits, which belongs in a single `--exec` rather than in one fold per commit, and the one landing several runs – folds, rewords, moves – as a single move.
 
 ## Flags and standalone commands
 

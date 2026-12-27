@@ -1144,6 +1144,7 @@ USAGE () {
 	ECHO_E "\e[0;94m         fold into a past commit        git edit --amend-into=<sha> --whole -- <path>...  (or --edits, --put)\e[0m"
 	ECHO_E "\e[0;94m         reword one                     git edit -M --subject=\"<line>\" <sha>\e[0m"
 	ECHO_E "\e[0;94m         reword many                    git edit -M --text - < <file>  (records as git log --format='--- %h%n%B' writes them)\e[0m"
+	ECHO_E "\e[0;94m         several runs in one landing    git edit -h several  (made on a scratch branch, landed by one --exec)\e[0m"
 	ECHO_E "\e[0;94m         on a pause                     resolve in the worktree the trailer names, git -C <worktree> add <file>,\e[0m"
 	ECHO_E "\e[0;94m                                        then git edit --continue – or --abort; --status reprints the pause\e[0m"
 	ECHO_E "\e[0;94m         look flags up                  git edit -h <flag>...  (a long entry opens with its usage lines)\e[0m"
@@ -22917,6 +22918,8 @@ _LAND_CHANGE_ON_TIP () {
 # • The fork past them and past all else not the branch's own, landing its commits that follow
 # • The fork landing them back, where the target dropped every lookalike and all past it is its own
 # • The branch's own commits no step lands, and how – a copy of a dropped one taken off first
+# • A branch that rewrote commits of the target's it began on by what lands
+#   it as that rewrite, ahead of those steps, which take its rewrite back
 _REFUSE_LAND_COPIES () {
 	# Args: <fork> <target tip> <branch tip> <branch as named> <branch's full ref,
 	#       empty for a revision> <target's name> <alike>...
@@ -22960,6 +22963,10 @@ _REFUSE_LAND_COPIES () {
 				fi ;;
 		esac
 	done | _CARET_LINES | LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/" >&2
+	B=$([ -n "$FULL" ] && git reflog show --format=%H "$FULL" -- 2>/dev/null | tail -1)
+	if [ -n "$B" ] && _IS_ANCESTOR "$B" "$TIP" && ! _IS_ANCESTOR "$B" "$BTIP"; then
+		ECHO_E "\e[0;31m  $(_LIT "$NAME") began on ${B:0:7}, which it rewrote – to give $(_LIT "$TARGET") that rewrite, folds, rewords or moves made there, land it by one --exec: git edit -h several\e[0m" >&2
+	fi
 	# A fold composed on the tip first, as any other step moves the tip it was composed on
 	# – a step for each of the others, past which the land again prints the next fold
 	if (( ${#FOLDS} )); then

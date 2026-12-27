@@ -3347,6 +3347,41 @@ instead, which stops once per distinct content and mode of the file but
 resolves none itself. Prove the tip against the result intended,
 and read each patch the range\-diff marks changed beyond the targets rather than
 counting them: each is a later commit the fold's text reached.
+.SS Several runs in one landing
+A series that belongs together \(em folds, rewords and moves, another branch
+landed on top \(em can reach its branch as one move, checked once and taken
+back by one
+.BR \-\-undo .
+Make it on a scratch branch in a worktree of its own, where every mode runs as
+it does anywhere, then land the result:
+.PP
+.nf
+.RS
+TIP=$(git rev\-parse main)
+git worktree add \-b series ../series $TIP
+git \-C ../series edit \-\-no\-verify ...     # run after run, their stops included
+NEW=$(git rev\-parse series)
+git worktree remove ../series && git branch \-D series
+git edit \-\-exec \-\-base=$TIP \-\- git reset \-q \-\-hard $NEW     # where main is checked out
+.RE
+.fi
+.PP
+The landing names each commit of
+.B main
+the series changed, its gate running at those. Where
+.B main
+moved meanwhile it refuses with the run that carries what reached it on top of
+the series, whose
+.I <your history>
+is
+.BR $NEW .
+The scratch branch goes first, as a tag
+.B edit.followTag
+names never follows to a commit another branch holds. A stop on it takes the
+repository's one pause, which others wait for as for any.
+.B \-\-land
+does not take such a branch: the commits it rebuilt look like copies of those
+they replace.
 .SS Many sessions at once
 Every run lands by compare\-and\-swap, so where many sessions rewrite one
 branch, some lose the race. A run asks whether it can still land wherever it
