@@ -78,7 +78,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	AMEND_SOURCE AMEND_TREE AMEND_TREE_GIVEN ARG_KIND ARG_SCAN ARG_SHA C CHAIN COMMIT COMMITS COMMITS_DESIRED \
 	COMMITS_RESOLVED COMMITS_TOPO COMMIT_GOT CARRY_KIND CARRY_MIX CARRY_NEW CARRY_NNEW CARRY_NOLD CARRY_OLD CARRY_PATH CARRY_TO D DIFF_N DIFF_O DIFF_PATHS DIR_FROM DIR_HAS_EQUALS DIR_MOVED DIR_PARTLY DIR_RENAMED \
 	DIR_RESPELT DIR_STAYS DIR_TAKEN DIR_TO EDIT_TARGET EDITS_ABOVE EDITS_AT EDITS_BELOW EDITS_DERIVED EDITS_NEW EDITS_NNEW EDITS_NOLD EDITS_OLD EDITS_PATH EDITS_TIP_OK EDITS_UNDERIVED EXEC_BASE \
-	EXEC_CHANGED EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED \
+	EXEC_ALTERED EXEC_CHANGED EXEC_CHECKS EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_GONE EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED EXEC_REPORT \
 	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
 	LEFT LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
 	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED MOVE_IN_PLACE \
@@ -114,7 +114,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	_RERERE_PRE _RERERE_SCOPE_OWNED _RERERE_STATE_FILE _RESOLVED_SHA _REWORDED_TARGET _REWORDED_TIP \
 	_REWRITES_GIT_DELIVERED _REWRITE_PAIRS _RUN_FATES _RUN_LOCK_HELD _SELF _SHALLOW_READ _SNAPSHOT_ERA _SNAPSHOT_RESOLVED_TREES \
 	_SNAPSHOT_STAGES _SNAPSHOT_TIP _SNAPSHOT_TREE _SQUASHED_AT _SQUASH_GROUPS _SQUASH_OWN _START_DIR _STATE_ID _STATE_OWNED _STATE_PATH _STATE_READ _STATUS_EMITTED _STOP_GONE \
-	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRAIL_PUT_BACK _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
+	_SYNC_DONE _SYNC_HELD _SYNC_VERDICT _SYNC_WHY _TEMP_FILES _TEMP_REFS _TEMP_WORKTREES _TODO _TODO_POINTER _TRAIL_CARRIED _TRAIL_GONE _TRAIL_PUT_BACK _TRACE_AT _TRACE_MAP _BL_SEEN _FP_UP _FP_STEP _FP_NAME _STEP_RENAMED _LINES_DIR CI CJ G SB _V _VERIFY_BYPASSED _VERIFY_FAILED _VERIFY_LITTER \
 	_VERIFY_NO_RESUME _VERIFY_IN_PLACE _VERIFY_RAN _WAITING _WHOLE_WHAT _SLOT_NEEDED _WAIT_STOP _RERERE_SCOPE_FILE _VERIFY_LOG_HELD _SLOT_WAIT_END TZA TZB ZA ZB \
 	_COUNTERPART_BY _FOLLOW_PATS _FOLLOW_READ _FOREIGN_READ _FOREIGN_TIPS _IDENTITY_WHY _ID_FOR _ID_NEW _ID_OLD _ID_OLD_N _RUN_PREMAP _TAGS_FOLLOWED _TAGS_FOLLOWED_FOR \
 	_AT_TAG _JOIN_TAGS _JOINED _MOVE_EXTRA _EMPTIED_TARGET _SHALLOW_BLIND _SHALLOW_LACKS _SHALLOW_PAST \
@@ -1223,11 +1223,12 @@ USAGE () {
 	ECHO_E "\e[0;94m       and reusing the checks it passed – never an --exec, a --continue, a --text - or an input\e[0m"
 	ECHO_E "\e[0;94m       read from a pipe. GIT_EDIT_NO_RERUN=1 opts out.\e[0m"
 	ECHO_E "\e[0;94m       Every run ends with a status line (anchored by 'git-edit: <ok|error|conflict|paused>'):\e[0m"
-	ECHO_E "\e[0;94m         git-edit: ok – <ref> moved <old-sha> → <new-sha>[ – <sha>'s edits to <path> landed with <sha>\e[0m"
-	ECHO_E "\e[0;94m                           [ and <n> more]][ – <path>:<line> put back by <sha> (<subject>)[ and <n> more]]\e[0m"
+	ECHO_E "\e[0;94m         git-edit: ok – <ref> moved <old-sha> → <new-sha>[ – <sha> (<subject>) gone[ and <n> more]]\e[0m"
+	ECHO_E "\e[0;94m                           [ – <sha>'s edits to <path> landed with <sha>[ and <n> more]]\e[0m"
+	ECHO_E "\e[0;94m                           [ – <path>:<line> put back by <sha> (<subject>)[ and <n> more]]\e[0m"
 	ECHO_E "\e[0;94m                           [ – after losing the race[ twice, last] to <who>]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – <ref> unchanged[, <why>]\e[0m"
-	ECHO_E "\e[0;94m         git-edit: ok – dry run built <new-sha> on <old-sha>, <ref> unchanged\e[0m"
+	ECHO_E "\e[0;94m         git-edit: ok – dry run built <new-sha> on <old-sha>, <ref> unchanged[ – <sha> (<subject>) gone[ and <n> more]]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – carried <n> path(s) across <old-sha>..<new-sha>\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – no operation in flight\e[0m"
 	ECHO_E "\e[0;94m         git-edit: ok – selftest <passed>/<total> passed[ – <what ran>]\e[0m"
@@ -1763,7 +1764,7 @@ EMIT_STATUS () {
 	# The SHAs are the authority, not the flag – some callers pass a hardcoded `true` where a
 	# no-op rebase leaves `HEAD` put, and reporting a move there is a false success on `ok`
 	if [ "$3" = "true" ] && [ "$NEW" != "$SCRIPT_INITIAL_HEAD" ]; then
-		_EMIT_TRAILER "git-edit: ok – $REF moved $SCRIPT_INITIAL_HEAD → $NEW${_TRAIL_CARRIED:+ – $_TRAIL_CARRIED}${_TRAIL_PUT_BACK:+ – $_TRAIL_PUT_BACK}${_RACE_NOTE:+ – $_RACE_NOTE}${UNCHECKED:+ – $UNCHECKED}"
+		_EMIT_TRAILER "git-edit: ok – $REF moved $SCRIPT_INITIAL_HEAD → $NEW${_TRAIL_GONE:+ – $_TRAIL_GONE}${_TRAIL_CARRIED:+ – $_TRAIL_CARRIED}${_TRAIL_PUT_BACK:+ – $_TRAIL_PUT_BACK}${_RACE_NOTE:+ – $_RACE_NOTE}${UNCHECKED:+ – $UNCHECKED}"
 	else
 		_EMIT_TRAILER "git-edit: ok – $REF unchanged${4:+, $4}${UNCHECKED:+, $UNCHECKED}"
 	fi
@@ -1785,7 +1786,7 @@ _PRINT_DEFERRED_SIGNAL () {
 # came for, so it rides in the one line a `tail -1` or a `^git-edit:` grep is sure to reach
 EMIT_DRY_RUN () {
 	# Args: <built_sha> <base_sha> <ref>
-	_EMIT_TRAILER "git-edit: ok – dry run built $1 on $2, $3 unchanged"
+	_EMIT_TRAILER "git-edit: ok – dry run built $1 on $2, $3 unchanged${_TRAIL_GONE:+ – $_TRAIL_GONE}"
 	_STATUS_EMITTED=true
 }
 
@@ -13337,6 +13338,135 @@ _EXEC_PLACE () {
 	EXEC_PLACED=${(j: :)${(f)"$(git rev-list --reverse "$EXEC_PLACE_BASE..HEAD" | head -${#ADDED})"}}
 }
 
+# Fills `reply` with a digest of each commit's own change, in order – its files, modes and changed
+# lines, by which a replay's copy reads as the original's, never the lines around them or
+# what a deleted file held – a binary by what it became, which `git range-diff` passes over
+_CHANGE_DIGESTS () {
+	# Args: <commit>...
+	local D
+	local -i I
+	reply=()
+	D=$(MKTEMP_DIR git-edit-digests) || return 1
+	print -rl -- "$@" | git diff-tree --stdin --always --root -r -p -M -D -U0 --inter-hunk-context=0 --full-index --submodule=short \
+			--ignore-submodules=none --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-textconv 2>/dev/null | LC_ALL=C awk -v d="$D" '
+		/^[0-9a-f]+$/ && (length($0) == 40 || length($0) == 64) {
+			if (f != "") close(f)
+			f = d "/" ++n
+			printf "" > f
+			next
+		}
+		/^index / { became = $2; sub(/^.*\.\./, "", became); next }
+		/^(dis)?similarity index / { next }
+		/^@@ / { print "@@" > f; next }
+		/^Binary files / { print "binary", became > f; next }
+		{ print > f }'
+	reply=(${(f)"$(for (( I = 1; I <= $#; I++ )); do print -r -- "$D/$I"; done | git hash-object --no-filters --stdin-paths 2>/dev/null)"})
+	rm -rf "${D:?}"
+	(( ${#reply} == $# )) || { reply=(); return 1; }
+}
+
+# Compares what an `--exec` built with what it took off the branch, as its command tells nobody:
+# • `EXEC_REPORT` counts those the same, changed, gone and added, `EXEC_ALTERED` and `EXEC_GONE`
+#   holding the changed and the gone, the first gone in `_TRAIL_GONE` for the trailer
+# • `EXEC_CHECKS` holds what the gate runs at – the changed and each now directly below one that
+#   came before it, as `_REORDER_CHECKS` reads an order, none past 25, as after a sweep
+# • Each is paired once, by its change, else by author, date and subject,
+#   by author and date or by subject, of which a rewrite keeps one
+_EXEC_COMPARE () {
+	# Args: <old tip> <new tip>
+	local K MSG
+	local -i I J N M MERGES LAST=0 SAME=0 WORDS=0 ADDED=0 BREAKS=0
+	local -a OLD NEW META F WHO TEXT KEYS PAIR TAKEN BY_ALL BY_CHANGE BY_NAME BY_STAMP BY_SUBJECT
+	local -A FREE
+	OLD=(${(f)"$(git rev-list --reverse --topo-order --no-merges "$1" --not "$2" 2>/dev/null)"})
+	N=${#OLD}
+	(( N )) || return 0
+	NEW=(${(f)"$(git rev-list --reverse --topo-order --no-merges "$2" --not "$1" 2>/dev/null)"})
+	M=${#NEW} EXEC_REPORT="$N commit(s)"
+	MERGES=$(git rev-list --count --merges "$1" --not "$2" 2>/dev/null)
+	if (( N + M > 3000 )); then
+		EXEC_REPORT+=", too many to compare"
+		return 0
+	# Whose blobs would come in commit by commit
+	elif [ -n "$(git config --get extensions.partialClone 2>/dev/null)" ]; then
+		EXEC_REPORT+=", not compared in a partial clone"
+		return 0
+	fi
+	_CHANGE_DIGESTS "${OLD[@]}" "${NEW[@]}" || { EXEC_REPORT+=", not compared, as git could not read them all"; return 0; }
+	BY_CHANGE=("${reply[@]}")
+	META=("${(@0)"$(print -rl -- "${OLD[@]}" "${NEW[@]}" | git log --stdin --no-walk=unsorted -z --format='%an <%ae>%x1f%at%x1f%s%x1f%B' 2>/dev/null)"}")
+	(( ${#META} >= N + M )) || { EXEC_REPORT+=", not compared, as git could not read them all"; return 0; }
+	for (( I = 1; I <= N + M; I++ )); do
+		F=("${(@ps:\x1f:)META[I]}")
+		MSG=${(pj:\x1f:)F[4,-1]}
+		while [[ "$MSG" == *$'\n' ]]; do MSG=${MSG%$'\n'}; done
+		WHO+=("${F[1]}") TEXT+=("$MSG")
+		BY_STAMP+=("${F[1]} ${F[2]}") BY_NAME+=("${F[1]} ${F[2]} ${F[3]}") BY_SUBJECT+=("${F[3]}")
+		BY_ALL+=("${BY_CHANGE[I]} ${BY_NAME[I]}")
+	done
+	# `PAIR` holds each old commit's place among both, `TAKEN` each new one's old place
+	for K in BY_ALL BY_CHANGE BY_NAME BY_STAMP BY_SUBJECT; do
+		KEYS=("${(@P)K}") FREE=()
+		for (( J = N + 1; J <= N + M; J++ )); do
+			(( TAKEN[J] )) || FREE[k:${KEYS[J]}]+="$J "
+		done
+		for (( I = 1; I <= N; I++ )); do
+			(( PAIR[I] )) && continue
+			J=${FREE[k:${KEYS[I]}]%% *}
+			(( J )) || continue
+			PAIR[I]=$J TAKEN[J]=$I
+			FREE[k:${KEYS[I]}]=${FREE[k:${KEYS[I]}]#* }
+		done
+	done
+	for (( I = 1; I <= N; I++ )); do
+		J=${PAIR[I]:-0}
+		if (( ! J )); then EXEC_GONE+=("${OLD[I]}")
+		elif [ "${BY_CHANGE[I]}" != "${BY_CHANGE[J]}" ]; then EXEC_ALTERED+=("${NEW[J-N]}")
+		elif [ "${WHO[I]}" != "${WHO[J]}" ] || [ "${TEXT[I]}" != "${TEXT[J]}" ]; then WORDS+=1
+		else SAME+=1
+		fi
+	done
+	EXEC_CHECKS=("${EXEC_ALTERED[@]}")
+	for (( J = N + 1; J <= N + M; J++ )); do
+		if (( ! TAKEN[J] )); then
+			ADDED+=1
+			continue
+		fi
+		(( LAST && TAKEN[LAST] > TAKEN[J] )) && BREAKS+=1 EXEC_CHECKS+=("${NEW[LAST-N]}")
+		LAST=J
+	done
+	EXEC_CHECKS=("${(@u)EXEC_CHECKS}")
+	(( ${#EXEC_CHECKS} > 25 )) && EXEC_CHECKS=()
+	EXEC_REPORT+=": $SAME the same, ${#EXEC_ALTERED} changed"
+	(( WORDS )) && EXEC_REPORT+=", $WORDS in message or author alone"
+	EXEC_REPORT+=", ${${EXEC_GONE:+${#EXEC_GONE}}:-none} gone"
+	(( ADDED )) && EXEC_REPORT+=" – $ADDED added"
+	(( BREAKS )) && EXEC_REPORT+=", their order changed at $BREAKS place(s)"
+	(( MERGES )) && EXEC_REPORT+=", $MERGES merge(s) left out"
+	if (( ${#EXEC_GONE} )); then
+		_TRAIL_GONE="$(git log -1 --format='%h (%s)' "${EXEC_GONE[1]}" 2>/dev/null) gone"
+		(( ${#EXEC_GONE} > 1 )) && _TRAIL_GONE+=" and $(( ${#EXEC_GONE} - 1 )) more"
+	fi
+	return 0
+}
+typeset -g _TRAIL_GONE=""
+
+# Prints what `_EXEC_COMPARE` found, up to 12 commits changed and gone each by name
+_PRINT_EXEC_REPORT () {
+	# Args: <lead-in, as "Replaced">
+	local K WHAT
+	local -a C
+	[ -n "$EXEC_REPORT" ] || return 0
+	PRINT_TEXT "$1 %s" ${${EXEC_GONE:+33}:-32} "$EXEC_REPORT"
+	for K WHAT in EXEC_ALTERED changed EXEC_GONE gone; do
+		C=("${(@P)K}")
+		(( ${#C} )) || continue
+		git log --no-walk=unsorted --format="  $WHAT: %h %s" "${(@)C[1,12]}" 2>/dev/null | _CARET_LINES | LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/"
+		(( ${#C} > 12 )) && PRINT_TEXT "  +%s more" 90 "$(( ${#C} - 12 ))"
+	done
+	return 0
+}
+
 # Runs an arbitrary command inside a fresh per-invocation worktree, detached at the branch
 # tip – where the command rewrites `HEAD`, the original ref moves by atomic CAS, refusing
 # if the branch moved, so raw rewriting commands never touch the main checkout
@@ -13357,6 +13487,7 @@ GIT_EXEC () {
 	EXEC_DRY_BUILT=""
 	EXEC_DRY_BASE=""
 	EXEC_PLACED=""
+	EXEC_REPORT="" EXEC_ALTERED=() EXEC_GONE=() EXEC_CHECKS=()
 
 	# A pinned tip the branch has moved past refuses before the command runs
 	# – whatever it builds on that base would drop what reached the branch since
@@ -13565,6 +13696,9 @@ GIT_EXEC () {
 		exit 1
 	fi
 
+	# A placement and git-edit's own runs name what they change themselves
+	[ -n "$EXEC_LABEL$EXEC_PLACE_KIND" ] || _EXEC_COMPARE "$ORIG_HEAD" "$NEW_HEAD"
+
 	# A dry run stops at the result – no gate, no CAS – and hands over the landing,
 	# pinned to the tip it built on, so running the command outside `--exec` never
 	# looks like the way to inspect a rewrite first
@@ -13573,6 +13707,7 @@ GIT_EXEC () {
 		local MB=$(git merge-base "$ORIG_HEAD" "$NEW_HEAD" 2>/dev/null)
 		local PUSHED_FLAG=""
 		[ ${#OPT_ALLOW_PUSHED} -gt 0 ] && PUSHED_FLAG=" --allow-pushed"
+		_PRINT_EXEC_REPORT "Would replace"
 		PRINT_TEXT "Dry run – built %s on %s, neither verified nor applied." 33 "${NEW_HEAD:0:12}" "${ORIG_HEAD:0:12}"
 		[ -n "$MB" ] && PRINT_TEXT "Compare: %s" 33 "git range-diff ${MB:0:12}..${ORIG_HEAD:0:12} ${MB:0:12}..${NEW_HEAD:0:12}"
 		# A landing so places nothing, so the cut `--at` named would stay below what it built
@@ -13596,7 +13731,8 @@ GIT_EXEC () {
 	# store, reachable by SHA, and `--no-verify` applies them
 	_VERIFY_NO_RESUME=true
 	_VERIFY_CONFIGURED && _REQUIRE_CURRENT "$REF" "$ORIG_HEAD"
-	if ! _VERIFY_REWRITE "$WT" "$NEW_HEAD" "$ORIG_HEAD" "$EXEC_PLACED"; then
+	if ! _VERIFY_REWRITE "$WT" "$NEW_HEAD" "$ORIG_HEAD" "$EXEC_PLACED ${EXEC_CHECKS[*]}"; then
+		_PRINT_EXEC_REPORT "It would replace"
 		ECHO_E "\e[0;31m  Built history is at $NEW_HEAD – --no-verify runs the command again unchecked, or land that history as is: git edit --exec --no-verify --base=${ORIG_HEAD:0:12} -- git reset --hard ${NEW_HEAD:0:12}\e[0m" >&2
 		# That landing places nothing, so the cut `--at` named stays below what it lands
 		# – a move of those commits, already in place, takes them in
@@ -13639,6 +13775,7 @@ GIT_EXEC () {
 	fi
 
 	_PRINT_REWRITE_APPLY_HINT "$BRANCH" "$ORIG_HEAD" "$NEW_HEAD"
+	_LANDED_STEP _PRINT_EXEC_REPORT "Replaced"
 
 	# Update status trailer outputs (head moved, CAS succeeded)
 	EXEC_NEW_HEAD=$NEW_HEAD
