@@ -2115,9 +2115,9 @@ _PRINT_CONFLICT_DETAIL () {
 			PRINT_TEXT "No conflicted files, yet changes left unstaged in %s refuse the continue – git resumes from staged content only. Stage what the resolution needs, restore the rest, then: git edit --continue" 33 "$(_SOME_PATHS "${UNSTAGED[@]}")" >&2
 			ECHO_E "\e[0;33m  $(_LIT "$(_PATHS_CMD "git -C $(_SHQ "$WT") add" "${UNSTAGED[@]}")")\e[0m" >&2
 			ECHO_E "\e[0;33m  $(_LIT "$(_PATHS_CMD "git -C $(_SHQ "$WT") restore" "${UNSTAGED[@]}")")\e[0m" >&2
-		# A move's step made, stopped to take the edits carried to it, its notes saying which
+		# A move's step stopped to take the edits carried to it, its notes saying which
 		elif _MOVE_AT_EDIT "$WT"; then
-			PRINT_TEXT "No conflicted files – this step stopped once made, to take the edits a move carried to it. Make what its note names, amend the commit, then: git edit --continue" 33 >&2
+			PRINT_TEXT "No conflicted files – this step takes the edits a move carried to it. %s, then: git edit --continue" 33 "$REPLY" >&2
 		# A placement's own commit gone empty has nothing to place – a skip would land another tree
 		elif git -C "$WT" diff-index --cached --quiet --ignore-submodules=none HEAD -- 2>/dev/null && LC_ALL=C grep -q '^placed=' "$(_STATE_FILE_PATH)" 2>/dev/null; then
 			PRINT_TEXT "No conflicted files – the current step became empty: its change is already there beside the anchor, so the placement cannot land. Cancel it with %s, then commit at the tip or beside another anchor." 33 "git edit --abort" >&2
@@ -18730,12 +18730,21 @@ _MOVE_NOTE_HAND () {
 	return 0
 }
 
-# Answers whether <worktree>'s move stopped past a step it made to take carried edits there
+# Answers whether <worktree>'s move stopped at a step to take carried edits there, putting into
+# `REPLY` what the hand does – amending the step where it was made clean, staging where it is still
+# to be made, its conflicts resolved, as an amend there would go into the commit before it
 _MOVE_AT_EDIT () {
 	# Args: <worktree>
-	local GD
-	_MOVE_CARRY_DIR "$1" >/dev/null && _FACT GD -C "$1" rev-parse --absolute-git-dir 2>/dev/null && \
-		[ -f "$GD/rebase-merge/amend" ] && [ -z "$(_UNMERGED_IN "$1")" ]
+	local GD D R
+	D=$(_MOVE_CARRY_DIR "$1") && _FACT GD -C "$1" rev-parse --absolute-git-dir 2>/dev/null && \
+		[ -z "$(_UNMERGED_IN "$1")" ] || return 1
+	R=$(_STOP_BUILDS "$1")
+	REPLY="Make what its note names and stage it"
+	[ -f "$GD/rebase-merge/amend" ] && REPLY="Make what its note names and amend the commit"
+	[ -n "$R" ] && [ -f "$D/accept.$R" ] && REPLY="Check the tree staged there"
+	[ -f "$GD/rebase-merge/amend" ] && return 0
+	# Still to be made, one left to the hand stopped before git was asked to go on
+	[ -n "$R" ] && [ -z "$REBASE_OUT" ] && { [ -f "$D/applied.$R" ] || [ -f "$D/accept.$R" ]; }
 }
 
 # Resolves a stop of a move's replay in <worktree> – a step taking carried
@@ -19473,8 +19482,8 @@ _MOVE_DECLINED () {
 _MOVE_RECEIVE () {
 	# Args: <worktree> <moved commit, oldest first>...
 	setopt local_options no_multibyte
-	local WT=$1 GD CD R CP EXPECT PARENT F K TD AMEND=""
-	local -a KS FILES META OLDL NEWL CUR
+	local WT=$1 GD CD R CP EXPECT PARENT F K WHY AMEND=""
+	local -a KS META OLDL NEWL CUR BACK HAND
 	local -i I
 	local -x GIT_LITERAL_PATHSPECS=1
 	CD=$(_MOVE_CARRY_DIR "$WT") || return 1
@@ -19519,25 +19528,39 @@ _MOVE_RECEIVE () {
 		fi
 		for K in "${KS[@]}"; do
 			META=(${(f)"$(<"$CD/$K.meta")"})
-			F=${META[6]}
+			F=${META[6]} WHY=""
 			if [ "${META[2]}" = file ]; then
-				cmp -s -- "$WT/$F" "$CD/$K.old" || { _MOVE_DECLINED "$R" "$F: the file it adds is not as the carried edits found it"; return 1; }
-				cp -- "$CD/$K.new" "$WT/$F" || return 1
+				if cmp -s -- "$WT/$F" "$CD/$K.old"; then
+					cp -- "$CD/$K.new" "$WT/$F" || return 1
+				elif ! cmp -s -- "$WT/$F" "$CD/$K.new"; then
+					WHY="the file it adds is not as the carried edits found it"
+				fi
+			elif [ -s "$WT/$F" ] && [ -n "$(tail -c 1 -- "$WT/$F")" ]; then
+				WHY="its last line lacks its line end"
 			else
-				[ ! -s "$WT/$F" ] || [ -z "$(tail -c 1 -- "$WT/$F")" ] || { _MOVE_DECLINED "$R" "$F: its last line lacks its line end"; return 1; }
 				_MOVE_READ CUR "$WT/$F"
 				_MOVE_READ OLDL "$CD/$K.old" ${META[3]}
 				_MOVE_READ NEWL "$CD/$K.new" ${META[4]}
-				if ! _MOVE_SPLICE CUR OLDL NEWL; then
-					# Left to the hand, the step proving the move's lines landed checking the result
-					_MOVE_DECLINED "$R" "$F: the lines a carried edit changes no longer occur once there – make $(git -C "$WT" log -1 --format=%h "${META[5]}" 2>/dev/null)'s edit to them there by hand, amending ${R:0:7}, then continue"
-					: >"$CD/applied.$R"
-					return 1
+				# Made already where the stop was resolved to what the lines are to be in the end
+				BACK=("${CUR[@]}")
+				if _MOVE_SPLICE CUR OLDL NEWL; then
+					_MOVE_PUT CUR "$WT/$F" || return 1
+				elif ! { _MOVE_SPLICE BACK NEWL OLDL && _MOVE_SPLICE BACK OLDL NEWL; }; then
+					WHY="the lines a carried edit changes no longer occur once there"
 				fi
-				_MOVE_PUT CUR "$WT/$F" || return 1
+			fi
+			if [ -n "$WHY" ]; then
+				HAND+=("$F: $WHY – make $(git -C "$WT" log -1 --format=%h "${META[5]}" 2>/dev/null)'s edit there by hand${${AMEND:+, amending ${R:0:7}}:- and stage it}, then continue")
+				continue
 			fi
 			git -C "$WT" add -- "$F" 2>/dev/null || return 1
 		done
+		# Left to the hand, the step proving the move's lines landed checking the result
+		if (( ${#HAND} )); then
+			_MOVE_DECLINED "$R" "${(@u)HAND}"
+			: >"$CD/applied.$R"
+			return 1
+		fi
 	fi
 	if [ -n "$AMEND" ]; then
 		git -C "$WT" -c commit.cleanup=verbatim ${(z)_CAPTURE_PINS} commit -q --amend --no-edit --no-verify --allow-empty 2>/dev/null || return 1
