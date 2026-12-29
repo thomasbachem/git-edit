@@ -79,7 +79,7 @@ _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND
 	COMMITS_RESOLVED COMMITS_TOPO COMMIT_GOT CARRY_KIND CARRY_MIX CARRY_NEW CARRY_NNEW CARRY_NOLD CARRY_OLD CARRY_PATH CARRY_TO D DIFF_N DIFF_O DIFF_PATHS DIR_FROM DIR_HAS_EQUALS DIR_MOVED DIR_PARTLY DIR_RENAMED \
 	DIR_RESPELT DIR_STAYS DIR_TAKEN DIR_TO EDIT_TARGET EDITS_ABOVE EDITS_AT EDITS_BELOW EDITS_DERIVED EDITS_NEW EDITS_NNEW EDITS_NOLD EDITS_OLD EDITS_PATH EDITS_TIP_OK EDITS_UNDERIVED EXEC_BASE \
 	EXEC_ALTERED EXEC_CHANGED EXEC_CHECKS EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_GONE EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED EXEC_REPORT \
-	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
+	EXEC_PLACE_ANCHOR EXEC_PLACE_BASE EXEC_PLACE_KIND EXEC_PLACE_PIN EXEC_REF EXTRA FB_BLOB FB_ENT FB_NAME FB_TIP FLAG_AU FLAG_SW FOLDED GOES GONE_WT I IDX_ENT IN_WAY INPUT_FORMS IS_REF ITA KEY \
 	LEFT LEFT_ALONE LEFT_OUT LAND_BRANCH LAND_FROM LAND_NEW_HEAD LAND_REF LANDED LOCKED MARKED MATCHED MOVE_ANCHOR MOVE_ARGS MOVE_EMPTY MOVE_END \
 	MOVE_FIRST MOVE_FROM MOVE_FROM_RESOLVED MOVE_IN_PLACE \
 	MOVE_KIND MOVE_LAST MOVE_PART MOVE_RUN MOVE_SET MOVE_SORTED MOVE_SPAN MOVE_SPAN_NEW MOVE_SPAN_OLD MOVE_STALE MOVE_STEP \
@@ -1771,6 +1771,15 @@ EMIT_STATUS () {
 	fi
 	_STATUS_EMITTED=true
 }
+
+# Notes for the trailer the first of <commit>s the run left no copy of, and how many more
+_TRAIL_COMMITS_GONE () {
+	# Args: <commit>...
+	_TRAIL_GONE="$(git log -1 --format='%h (%s)' "$1" -- 2>/dev/null) gone"
+	(( $# > 1 )) && _TRAIL_GONE+=" and $(( $# - 1 )) more"
+	return 0
+}
+typeset -g _TRAIL_GONE=""
 
 # Names the signal a landing run finished through, directly above the trailer
 # – a caller that sent it would otherwise read the run as one that finished before it came
@@ -11971,8 +11980,10 @@ _PRINT_EMPTIED () {
 	local LINE
 	_EMPTIED_COMMITS "$@" || return 0
 	local -a GONE=("${reply[@]}")
+	_TRAIL_GONE="$REPLY commit(s) gone"
 	PRINT_TEXT "%s commit(s) left empty by the %s were dropped:" 33 "$REPLY" "${ACTION:-$STATE_ACTION}"
 	(( ${#GONE} )) || return 0
+	_TRAIL_COMMITS_GONE "${GONE[@]%% *}"
 	for LINE in "${GONE[@]}"; do print -r -- "${LINE:0:7} ${LINE#* }"; done | _CARET_LINES | LC_ALL=C sed "s/^/  emptied: /;s/^/${_DIM}/;s/\$/${_OFF}/"
 }
 
@@ -13444,13 +13455,9 @@ _EXEC_COMPARE () {
 	(( ADDED )) && EXEC_REPORT+=" – $ADDED added"
 	(( BREAKS )) && EXEC_REPORT+=", their order changed at $BREAKS place(s)"
 	(( MERGES )) && EXEC_REPORT+=", $MERGES merge(s) left out"
-	if (( ${#EXEC_GONE} )); then
-		_TRAIL_GONE="$(git log -1 --format='%h (%s)' "${EXEC_GONE[1]}" 2>/dev/null) gone"
-		(( ${#EXEC_GONE} > 1 )) && _TRAIL_GONE+=" and $(( ${#EXEC_GONE} - 1 )) more"
-	fi
+	(( ${#EXEC_GONE} )) && _TRAIL_COMMITS_GONE "${EXEC_GONE[@]}"
 	return 0
 }
-typeset -g _TRAIL_GONE=""
 
 # Prints what `_EXEC_COMPARE` found, up to 12 commits changed and gone each by name
 _PRINT_EXEC_REPORT () {
@@ -23480,17 +23487,44 @@ _PRINT_LAND_DONE () {
 	fi
 }
 
-# Prints the picks a resumed replay in <worktree> left out at its stops – skipped there,
-# or emptied by the resolution – by its own record of what each pick became: a pick dropped
-# as empty where it never stopped had its change on <base> already, so is none of them
+# Pairs a commit a hand amended at a later stop with its own pick again, by author, date
+# and subject, as the record `_PAIR_REPLAYED` reads holds only the copy that amend replaced
+# – the pick stopped at then, which git records as the amended commit, goes into `FOLDED`
+_PAIR_AMENDED () {
+	# Args: <worktree>
+	local R K LINE
+	local -a LOST
+	local -A PICK
+	FOLDED=()
+	for R in "${(@k)PAIRED}"; do (( ${REBUILT[(Ie)$R]} )) || LOST+=("${PAIRED[$R]}"); done
+	(( ${#LOST} && ${#REBUILT} )) || return 0
+	for LINE in ${(f)"$(git -C "$1" log --no-walk=unsorted --format='%H %an%x1f%ae%x1f%at%x1f%s' "${LOST[@]}" -- 2>/dev/null)"}; do
+		PICK[K${LINE#* }]=${LINE%% *}
+	done
+	for LINE in ${(f)"$(git -C "$1" log --no-walk=unsorted --format='%H %an%x1f%ae%x1f%at%x1f%s' "${REBUILT[@]}" -- 2>/dev/null)"}; do
+		R=${LINE%% *} K=K${LINE#* }
+		[ -n "${PICK[$K]}" ] || continue
+		[ -n "${PAIRED[$R]}" ] && FOLDED+=("${PAIRED[$R]}")
+		PAIRED[$R]=${PICK[$K]} PICK[$K]=""
+	done
+	return 0
+}
+
+# Prints the picks a resumed replay in <worktree> left out at its stops, skipped there or emptied
+# by the resolution, by its own record of what each became – none dropped as empty where it never
+# stopped, its change on <base> already, nor one an amend at its stop took into the commit before it
 _REPLAY_LEFT_OUT () {
 	# Args: <worktree> <base it replayed onto> <tip it came out at>
 	local T R
-	local -a STOPPED REBUILT LEFT_OUT
+	local -a STOPPED REBUILT LEFT_OUT FOLDED
 	local -A PAIRED CHAIN DONE
 	[ -n "$STATE_STOPS" ] || return 0
 	for T in ${(z)STATE_STOPS}; do [[ "$T" == \$\'* ]] || STOPPED+=("${T#*:}"); done
-	[ "$3" != "$2" ] && _PAIR_REPLAYED "$1" "$2" "$3"
+	if [ "$3" != "$2" ]; then
+		_PAIR_REPLAYED "$1" "$2" "$3"
+		_PAIR_AMENDED "$1"
+	fi
+	for R in "${FOLDED[@]}"; do DONE[$R]=1; done
 	# Only what a rebuilt commit pairs with landed – one recorded against the base pairs with none
 	for R in "${REBUILT[@]}"; do [ -n "${PAIRED[$R]}" ] && DONE[${PAIRED[$R]}]=1; done
 	for R in "${(@u)STOPPED}"; do
@@ -23751,6 +23785,7 @@ _PRINT_ONTO_SUMMARY () {
 	local NEW_HEAD=$2
 	local EXPECTED=$3
 	local LANDED=$(git rev-list --count "$UPSTREAM..$NEW_HEAD" 2>/dev/null) MADE=""
+	local -a FOLDED
 	# Commits the caller made at a resumed replay's stops, which no pick rebuilt, counted apart from
 	# the picks – by the replay's record, else by what lands past the picks expected
 	if [ -n "$4" ] && [ -n "$EXPECTED" ] && [ -n "$LANDED" ]; then
@@ -23759,6 +23794,7 @@ _PRINT_ONTO_SUMMARY () {
 		local -i N=0
 		local R
 		_PAIR_REPLAYED "$4" "$UPSTREAM" "$NEW_HEAD"
+		_PAIR_AMENDED "$4"
 		if (( ${#PAIRED} )); then
 			for R in "${REBUILT[@]}"; do (( ${+PAIRED[$R]} )) || N+=1; done
 		else
@@ -23789,14 +23825,22 @@ _PRINT_ONTO_SUMMARY () {
 	fi
 	[ -n "$LAND_FROM" ] && _PRINT_LANDED_FIXUPS "refs/heads/$ONTO_UPSTREAM" "$UPSTREAM"
 
-	# A shorter result reads as lost work unless the shortfall is accounted for, and its two
-	# causes are not interchangeable – the rebase drops what the upstream already carries,
-	# while a skip was the caller's call – so the skips come from the replay's own record, as a
+	# A shorter result reads as lost work unless the shortfall is accounted for, and its causes
+	# are not interchangeable – the rebase drops what the upstream already carries, while a skip,
+	# or an amend at a stop, was the caller's call – so those come from the replay's own record, as a
 	# patch id tells no copy whose context or resolution changed, and the rest went as already there
 	[ -z "$LANDED" ] || [ -z "$EXPECTED" ] || [ "$LANDED" -ge "$EXPECTED" ] && return 0
-	local -a LEFT
+	local -a LEFT ASKED=(${=STATE_FLAG_SKIPS})
 	[ -n "$4" ] && LEFT=(${(f)"$(_REPLAY_LEFT_OUT "$4" "$UPSTREAM" "$NEW_HEAD")"})
-	local -i SKIPPED=${#LEFT} DUPLICATES=$(( EXPECTED - LANDED - ${#LEFT} ))
+	local -i SKIPPED=${#LEFT} DUPLICATES=$(( EXPECTED - LANDED - ${#LEFT} - ${#FOLDED} ))
+	if (( ${#FOLDED} )); then
+		PRINT_TEXT "%s commit(s) went into the commit before their stop, amended there by hand:" 33 "${#FOLDED}"
+		git log --no-walk=unsorted --format='  %h %s' "${(@)FOLDED[1,12]}" -- 2>/dev/null | _CARET_LINES | \
+			LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/"
+	fi
+	# One `--skip` stepped over was asked for
+	local -a GONE=("${FOLDED[@]}" "${(@)LEFT:|ASKED}")
+	(( ${#GONE} )) && _TRAIL_COMMITS_GONE "${GONE[@]}"
 	if [ "$DUPLICATES" -gt 0 ] && [ -n "$LAND_FROM" ]; then
 		PRINT_TEXT "%s commit(s) were dropped as already on %s." 33 "$DUPLICATES" "$ONTO_UPSTREAM"
 	elif [ "$DUPLICATES" -gt 0 ]; then
@@ -25562,6 +25606,8 @@ _PRINT_DROPPED_COMMITS () {
 	local AFTER
 	BEFORE=$(git rev-list --count ${FROM_OLD:+$FROM_OLD..}$1 2>/dev/null)
 	AFTER=$(git rev-list --count ${FROM_NEW:+$FROM_NEW..}$2 2>/dev/null)
+	# A start amended at a stop right above it is off the tip, its copy there none of what followed
+	[ -n "$AFTER" ] && [ -n "$FROM_NEW" ] && AFTER=$(( AFTER - $(git rev-list --count "$2..$FROM_NEW" 2>/dev/null || print 0) ))
 	if [ -z "$BEFORE" ] || [ -z "$AFTER" ] || [ "$AFTER" -ge "$BEFORE" ]; then
 		return 0
 	fi
@@ -25588,7 +25634,11 @@ _PRINT_DROPPED_COMMITS () {
 	# Naming only where the arithmetic agrees: an op that also reworded left a
 	# subject with no counterpart, and that commit is not a drop – the count
 	# above stays authoritative either way
-	[ ${#DROPPED[@]} -ne $((BEFORE - AFTER)) ] && return 0
+	if [ ${#DROPPED[@]} -ne $((BEFORE - AFTER)) ]; then
+		_TRAIL_GONE="$((BEFORE - AFTER)) commit(s) gone"
+		return 0
+	fi
+	_TRAIL_COMMITS_GONE "${DROPPED[@]%% *}"
 	printf '%s\n' "${DROPPED[@]:0:12}" | _CARET_LINES | LC_ALL=C sed "s/^/  dropped: /;s/^/${_DIM}/;s/\$/${_OFF}/"
 	[ ${#DROPPED[@]} -gt 12 ] && PRINT_TEXT "  +%s more" 90 "$(( ${#DROPPED[@]} - 12 ))"
 	return 0

@@ -2705,6 +2705,15 @@ An
 .B \-\-exec
 that took commits off the branch names the first it left no copy of, and how
 many more \(em one folded into another counts, a commit of the dry run's too.
+So does a replay that lost one: come out empty, or taken at a conflict stop into
+the commit before it, as
+.B "git commit \-\-amend"
+does there, the stopped commit being still to be made. Where a new message
+hides which one went, it ends
+.B "<n> commit(s) gone"
+instead. One
+.B \-\-skip
+stepped over, or a replant drops as already upstream, goes unnamed there.
 A move that carried a commit's edits to another commit, the one writing those
 lines, names the first of them as rebuilt, and how many more \(em the giving
 commit no longer holds that part of its change.
