@@ -98,7 +98,7 @@ _ST_EQ "main dropping a commit the branch holds a copy of – the drop stands, n
 _ST_OUT_HAS "the copy named as staying out" '^feat has nothing of its own to land past that fork – 1 commit(s) main held and dropped since, or copies of such, stay out:$'
 _ST_OUT_HAS "by name" '^  [0-9a-f]* LD4 C$'
 _ST_OUT_LACKS "never the copy of a commit main still holds" '^  [0-9a-f]* LD4 B$'
-_ST_OUT_HAS "ending as nothing to land" '^git-edit: ok – refs/heads/main unchanged, nothing to land$'
+_ST_OUT_HAS "ending as nothing to land, 1 staying out" '^git-edit: ok – refs/heads/main unchanged, nothing to land – 1 commit(s) main dropped stay out$'
 git worktree remove --force "$TMP/ld4-wt"
 # The branch's commit like a replay land's copy main dropped since refuses,
 # never left out as the drop standing – the fork named landing it back all the same
@@ -191,7 +191,7 @@ git update-ref refs/heads/main "$LD_T" "$(git rev-parse HEAD)"
 git reset -q --hard
 _ST_RUN --land=feat
 _ST_EQ "one taken back by a bare update-ref lands nothing" "$RC:$(git rev-parse HEAD)" "0:$LD_T"
-_ST_OUT_HAS "ending as nothing to land" '^git-edit: ok – refs/heads/main unchanged, nothing to land$'
+_ST_OUT_HAS "ending as nothing to land, 2 staying out" '^git-edit: ok – refs/heads/main unchanged, nothing to land – 2 commit(s) main dropped stay out$'
 _ST_OUT_HAS "naming the --base that lands it all the same" 'name an older fork: git edit --land=feat --base=<sha>'
 # Main rewritten below the fork by a fold, a reword and a drop – the branch's own commits land,
 # no refusal, and a linked worktree's branch replayed is still offered the move onto the copies

@@ -1126,6 +1126,12 @@ nor a merge holding content of its own. It ends so too where its replay comes ou
 or where it has no commits of its own past its fork. The deletion is offered
 only where its commits were found on the target, bar the three kinds above.
 .IP
+Commits below the fork that the target dropped since stay out, listed, and
+counted in the trailer of a run with nothing else to land. One it amended is none
+of them, told by its author, date and subject \(em by the first two alone where
+no other commit below the fork shares them \(em nor one it squashed, told by its
+change, which the target's tip already has.
+.IP
 A detached
 .BR HEAD ,
 the checked\-out branch itself and an unknown name each refuse, naming where
@@ -2701,8 +2707,9 @@ run's result, even where the ref holds it by the time the trailer prints.
 .PP
 .I <why>
 says what left the ref as it was \(em a dry run, a branch already landed or
-with nothing to land, a run that landed or replanted nothing, or another run
-that moved it meanwhile, with its move.
+with nothing to land, with how many commits the target dropped stay out, a run
+that landed or replanted nothing, or another run that moved it meanwhile, with
+its move.
 An
 .B \-\-exec
 that took commits off the branch names the first it left no copy of, and how

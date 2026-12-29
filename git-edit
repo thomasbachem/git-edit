@@ -22780,6 +22780,38 @@ _LAND_BUILT () {
 	[ "$(git rev-parse -q --verify "$ONTO^{commit}" 2>/dev/null)" != "$2" ]
 }
 
+# Puts into `reply` those of <commit>s <target tip> holds in a form no patch id tells
+# – one amended there by its author, date and subject, or the first two where no other
+# below <fork> shares them, one squashed there by its change, which the tip has already
+_LAND_HELD_OTHERWISE () {
+	# Args: <fork> <target tip> <commit>...
+	local FORK=$1 TIP=$2 C K TREE HELD FMT='%an%x1f%ae%x1f%at%x1e%s'
+	local -A TKEY SHARED
+	shift 2
+	reply=()
+	for K in ${(f)"$(git log --format="$FMT" "$TIP" "^$FORK" -- 2>/dev/null)"}; do TKEY[S$K]=1 TKEY[A${K%%$'\x1e'*}]=1; done
+	for K in ${(f)"$(git log --format="$FMT" "$FORK" "^$TIP" -- 2>/dev/null)"}; do
+		K=A${K%%$'\x1e'*}
+		SHARED[$K]=$(( ${SHARED[$K]:-0} + 1 ))
+	done
+	HELD=$(git rev-parse -q --verify "$TIP^{tree}" 2>/dev/null)
+	for C in ${(f)"$(git log --no-walk=unsorted --format="%H $FMT" "$@" -- 2>/dev/null)"}; do
+		K=${C#* } C=${C%% *}
+		if [ -n "${TKEY[S$K]}" ]; then
+			reply+=("$C")
+			continue
+		fi
+		K=A${K%%$'\x1e'*}
+		if [ -n "${TKEY[$K]}" ] && (( ${SHARED[$K]:-0} < 2 )); then
+			reply+=("$C")
+		# An empty one has no change to find there
+		elif ! git diff-tree --quiet "$C^" "$C" -- 2>/dev/null && TREE=$(_PICK_ONTO_TREE . "$C" "$TIP") && [ "$TREE" = "$HELD" ]; then
+			reply+=("$C")
+		fi
+	done
+	return 0
+}
+
 # Says which fork a land runs from and how it was found – the target's reflog, `--base`,
 # the branch's own reflog where the target keeps none, or the merge base where neither does –
 # and, for one the target dropped, which commits below it the target holds in no form, as those
@@ -22808,6 +22840,10 @@ _PRINT_LAND_FORK () {
 	local -a GONE
 	GONE=(${${(M)${(f)"$(git cherry "$2" "$1" 2>/dev/null)"}:#+ *}#+ })
 	GONE=("${(@)GONE:|_LAND_HELD_FORM}")
+	if (( ${#GONE} )); then
+		_LAND_HELD_OTHERWISE "$1" "$2" "${GONE[@]}"
+		GONE=("${(@)GONE:|reply}")
+	fi
 	if (( ${#GONE} )); then
 		PRINT_TEXT "%s commit(s) below it %s holds in no form now – %s:" 33 "${#GONE}" "$5" "$WHY"
 		git log --no-walk=unsorted --format='  %h %s' "${(@)GONE[1,12]}" 2>/dev/null | _CARET_LINES | \
@@ -23219,11 +23255,15 @@ GIT_LAND () {
 	if (( ! ${#OWN} )); then
 		_PRINT_LAND_FORK "$FORK" "$TIP" "$HOW" "$LAND_NAME" "$TARGET"
 		local -i NO_FORM=$REPLY
+		local NO_FORM_SAID=""
 		PRINT_TEXT "%s has no commits of its own past that fork – nothing to land." 32 "$LAND_NAME"
 		# Under `--base`, only where some below it the target holds in no form
 		git merge-base --is-ancestor "$FORK" "$TIP" 2>/dev/null || { [ "$HOW" = base ] && (( ! NO_FORM )); } || \
 			PRINT_TEXT "To land what %s dropped since all the same, name an older fork: %s" 33 "$TARGET" "$AGAIN --base=<sha>"
-		EMIT_STATUS "$TIP" "$REF" false "nothing to land"
+		(( NO_FORM )) && NO_FORM_SAID="$NO_FORM commit(s) $TARGET dropped stay out"
+		# Under `--base` some may be the branch's own, which the target never held
+		(( NO_FORM )) && [ "$HOW" = base ] && NO_FORM_SAID="$NO_FORM commit(s) below --base stay out"
+		EMIT_STATUS "$TIP" "$REF" false "nothing to land${NO_FORM_SAID:+ – $NO_FORM_SAID}"
 		exit 0
 	fi
 	# A fork only guessed, its span past the merge base holding what looks like the target's history
@@ -23304,12 +23344,13 @@ GIT_LAND () {
 		fi
 		if (( ${#LEFT} )); then
 			_PRINT_LAND_FORK "$FORK" "$TIP" "$HOW" "$LAND_NAME" "$TARGET"
+			local -i KEPT_OUT=$(( REPLY + ${#LEFT} ))
 			PRINT_TEXT "%s has nothing of its own to land past that fork – %s commit(s) %s held and dropped since, or copies of such, stay out:" 32 \
 				"$LAND_NAME" "${#LEFT}" "$TARGET"
 			git log --no-walk=unsorted --format='  %h %s' "${(@)LEFT[1,12]}" 2>/dev/null | _CARET_LINES | \
 				LC_ALL=C sed "/./!d;s/^/${_DIM}/;s/\$/${_OFF}/"
 			PRINT_TEXT "To land what %s dropped since all the same, name the fork: %s" 33 "$TARGET" "$AGAIN --base=${FORK:0:12}"
-			EMIT_STATUS "$TIP" "$REF" false "nothing to land"
+			EMIT_STATUS "$TIP" "$REF" false "nothing to land – $KEPT_OUT commit(s) $TARGET dropped stay out"
 			exit 0
 		fi
 		PRINT_TEXT "%s is already landed – each of its %s commit(s) is on %s in another form (by patch id%s), so nothing landed." 32 \
