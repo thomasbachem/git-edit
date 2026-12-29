@@ -23970,6 +23970,19 @@ _CONTINUE_ONTO () {
 			ECHO_E "\e[0;31m  Cancel with 'git edit --abort', which aborts it too, then run it again: $(_LIT "$AGAIN")\e[0m" >&2
 			_PAUSE_EXIT 1 retry
 		fi
+		# An amend at the first stop goes into the commit built on, the step's own still to be made
+		if ! git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null; then
+			_CLEANUP_HOOK=""
+			if [ "$(git rev-parse -q --verify "HEAD^" 2>/dev/null)" = "$(git rev-parse -q --verify "$BASE^" 2>/dev/null)" ]; then
+				PRINT_ERR "The amend at this stop went into $ONTO_UPSTREAM's own $(git log -1 --format='%h (%s)' "$BASE" 2>/dev/null), as the step's commit is still to be made – nothing was applied"
+				ECHO_E "\e[0;31m  Put it back, what the amend took staged for the step: git -C $(_LIT "$(_SHQ "$STATE_WORKTREE")") reset --soft ${BASE:0:12}\e[0m" >&2
+				ECHO_E "\e[0;31m  Then 'git edit --continue' – or cancel with 'git edit --abort'.\e[0m" >&2
+			else
+				PRINT_ERR "The rebase in $STATE_WORKTREE no longer builds on $ONTO_UPSTREAM (${BASE:0:7}) – nothing was applied"
+				ECHO_E "\e[0;31m  Cancel with 'git edit --abort', then run it again: $(_LIT "$AGAIN")\e[0m" >&2
+			fi
+			_PAUSE_EXIT 1 retry
+		fi
 		_NOTE_STOPS_PASSED "$STATE_WORKTREE"
 		_REQUIRE_PICKS_KEPT "$STATE_WORKTREE"
 		local CMD
