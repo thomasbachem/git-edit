@@ -26017,6 +26017,50 @@ _STILL_REWRITTEN () {
 		/^\+/ { if (covered("MN", OY, 0)) print; OY++ }'
 }
 
+# Prints the lines of a later <commit>'s change to <file> that <tree> holds in their place
+# – an added one within three lines of the hunk putting it there, a removed one with nothing
+# in its stead but a rewrite of the stop's own, as elsewhere that commit still makes its change
+_HELD_IN_PLACE () {
+	# Args: <worktree> <later commit> <tree> <file, from the top> <staged diff> <own changed line>...
+	local -a DIFF=(-p -U0 --no-renames --no-ext-diff --no-textconv --no-color)
+	{
+		print -r -- '=W'; print -rl -- "${@:6}"
+		print -r -- '=D'; print -r -- "$5"
+		print -r -- '=M'; git -C "$1" diff-tree "${DIFF[@]}" "$2^" "$3" -- ":(literal)$4"
+		print -r -- '=O'; git -C "$1" diff-tree "${DIFF[@]}" --no-commit-id "$2" -- ":(literal)$4"
+	} 2>/dev/null | LC_ALL=C awk '
+		BEGIN { G = J = 1 }
+		/^=(W|D|M|O)$/ { S = substr($0, 2); H = 0; next }
+		S == "W" { if (/^-/) OWN[$0] = 1; next }
+		/^@@/ {
+			H = 1
+			split(substr($2, 2), A, ","); split(substr($3, 2), B, ",")
+			a = A[1] + 0; b = (2 in A) ? A[2] + 0 : 1; c = B[1] + 0; d = (2 in B) ? B[2] + 0 : 1
+			OX = a; OY = c
+			# Where nothing is removed, the place is the gap after line <a>
+			lo = b ? a : a + 0.5; hi = b ? a + b - 1 : a + 0.5
+			if (S == "M") { K++; ML[K] = lo; MH[K] = hi; MN[K] = d; MO[K] = 0 }
+			# Its hunks joined as git prints them, up to six unchanged lines between two
+			else if (S == "O") { if (!R || lo - RH[R] > 7) RL[++R] = lo; RH[R] = hi }
+			next
+		}
+		!H { next }
+		S == "D" { if (/^\+/) NEW[OY++] = 1; next }
+		S == "M" { if (/^\+/) { if (OY++ in NEW) PUT[K, substr($0, 2)] = 1 } else if (/^-/ && ($0 in OWN)) MO[K]++; next }
+		/^-/ {
+			while (G <= K && MH[G] < OX) G++
+			if (G <= K && ML[G] <= OX && MN[G] <= MO[G]) print
+			OX++
+		}
+		/^\+/ { ADD[++N] = substr($0, 2); AT[N] = R }
+		END {
+			for (i = 1; i <= N; i++) {
+				while (J <= K && MH[J] + 3 < RL[AT[i]]) J++
+				for (k = J; k <= K && ML[k] <= RH[AT[i]] + 3; k++) if ((k, ADD[i]) in PUT) print "+" ADD[i]
+			}
+		}'
+}
+
 # Prints the lines <tree> removes from <base> in <file> whose place a hunk
 # of an <own commit> covers – mapped onto that commit's parent – so a line
 # a stop's commits rewrite themselves, whatever text the new order put under it
@@ -26566,10 +26610,10 @@ _GUARD_RESOLUTION_CLEAN () {
 # come resolved for nothing – counted as `_GUARD_ABSORBED` counts, a repeat on it going on
 _GUARD_STOP_TAKES_IN () {
 	# Args: <worktree>
-	local WT=$1 GD STOP="" BASE TREE C F L LINE CUR WAY MOVABLE=1 ANY_READ=""
+	local WT=$1 GD STOP="" BASE TREE MADE C F L LINE CUR WAY MOVABLE=1
 	local -i I IN_GROUP=1 ALL_SIG HELD_SIG COUNTED
 	local -a W STEPS OWN_C LATER FILES FOUND FOUND_FILES FROMS ENTRIES HELD RES
-	local -A OWN OWN_N OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD OWN_ANY NOT KEEP BASE_LINES REDONE
+	local -A OWN OWN_FILES GONE_OWN TOOK MOVED HUNK_ADDS HUNK_DELS HUNK_HELD REDONE PLACED
 	[ -n "$STATE_REPLAY" ] && [ -n "$STATE_STOP_HEAD" ] || return 0
 	GD=$(git -C "$WT" rev-parse --path-format=absolute --git-dir 2>/dev/null)
 	[ -n "$GD" ] && [ -d "$GD/rebase-merge" ] || return 0
@@ -26631,12 +26675,8 @@ _GUARD_STOP_TAKES_IN () {
 		for C in "${OWN_C[@]}"; do
 			for L in "${(@f)$(_COMMIT_CHANGE_LINES "$WT" "$C" "$F")}"; do [ -n "$L" ] && OWN[$L]=1; done
 		done
-		# Its own at any indent – a fixup written on the tip changes a line
-		# where a later commit's re-indent left it, which the stop holds where it stood before
-		OWN_N=()
-		for L in "${(@k)OWN}"; do OWN_N[${L:0:1}${(j: :)${=${L:1}}}]=1; done
-		RES=("${(@f)$(git -C "$WT" diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$BASE" "$TREE" -- ":(literal)$F" 2>/dev/null | \
-			LC_ALL=C awk 'H && /^[-+]/; /^@@/ { H = 1 }')}")
+		MADE=$(git -C "$WT" diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$BASE" "$TREE" -- ":(literal)$F" 2>/dev/null)
+		RES=("${(@f)$(print -r -- "$MADE" | LC_ALL=C awk 'H && /^[-+]/; /^@@/ { H = 1 }')}")
 		# A line it removes and adds back, re-indented or moved, is its own change of that line,
 		# the later commit rebuilt rewriting it where it now stands, as the landing reads it rebased
 		# – never paired with a line its commits put in, a copy of that text elsewhere
@@ -26644,43 +26684,13 @@ _GUARD_STOP_TAKES_IN () {
 		for L in "${RES[@]}"; do (( ${+OWN[$L]} )) || MOVED[${L:0:1}${(j: :)${=${L:1}}}]=1; done
 		# Blank and punctuation-only lines aside, as the landing counts them
 		for L in "${RES[@]}"; do
-			[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+OWN[$L]} && ! ${+OWN_N[${L:0:1}${(j: :)${=${L:1}}}]} )) || continue
+			[[ "${L:1}" == *[^[:space:][:punct:]]* ]] && (( ! ${+OWN[$L]} )) || continue
 			case ${L:0:1} in
 				-) (( ${+MOVED[+${(j: :)${=${L:1}}}]} )) && continue ;;
 				+) (( ${+MOVED[-${(j: :)${=${L:1}}}]} )) && continue ;;
 			esac
 			TOOK[$L]=1
 		done
-		# In a file its commits never touch, what moved there with their code is their own – a line
-		# they write in another file, or a rewrite whose changed words they make in another file on
-		# a line the stop's parent no longer holds there, as the landing counts it
-		if (( ${#TOOK} && ! ${+OWN_FILES[$F]} )); then
-			if [ -z "$ANY_READ" ]; then
-				ANY_READ=1
-				for C in "${OWN_C[@]}"; do
-					for L in "${(@f)$(git -C "$WT" diff-tree -p -U0 --root --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color "$C" 2>/dev/null | \
-						LC_ALL=C awk '/^diff --git / { H = 0; next } /^@@/ { H = 1; next } H && /^[-+]/')}"; do
-						[ -n "$L" ] && OWN_ANY[${L:0:1}${(j: :)${=${L:1}}}]=1
-					done
-				done
-			fi
-			NOT=()
-			for L in "${(@k)TOOK}"; do (( ${+OWN_ANY[${L:0:1}${(j: :)${=${L:1}}}]} )) && NOT[$L]=1; done
-			{
-				print -r -- '=A'; git -C "$WT" diff-tree -p -U0 --no-renames --no-ext-diff --no-textconv --no-color "$BASE" "$TREE" -- ":(literal)$F"
-				print -r -- '=B'
-				for C in "${OWN_C[@]}"; do
-					git -C "$WT" diff-tree -p -U0 --root --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color "$C" -- . ":(exclude,literal)$F"
-				done
-			} 2>/dev/null | _REWORDS_PAIRED | while IFS=$'\1' read -r C L; do
-				CUR=${${L#*$'\1'}%%$'\1'*}
-				(( ${+BASE_LINES[$CUR]} )) || BASE_LINES[$CUR]=$(git -C "$WT" show "$BASE:$CUR" 2>/dev/null)
-				(( ${${(f)BASE_LINES[$CUR]}[(Ie)${L##*$'\1'}]} )) || NOT[-$C]=1 NOT[+${L%%$'\1'*}]=1
-			done
-			KEEP=()
-			for L in "${(@k)TOOK}"; do (( ${+NOT[$L]} )) || KEEP[$L]=1; done
-			TOOK=("${(@kv)KEEP}")
-		fi
 		(( ${#TOOK} )) || continue
 		REDONE=()
 		for L in "${(@f)$(_STOP_REWRITES "$WT" "$BASE" "$TREE" "$F" "${OWN_C[@]}")}"; do [ -n "$L" ] && REDONE[$L]=1; done
@@ -26694,6 +26704,17 @@ _GUARD_STOP_TAKES_IN () {
 		for LINE in "${ENTRIES[@]}"; do
 			C=${LINE%%$'\t'*}
 			if [ "$C" != "$CUR" ] && [ -n "$CUR" ]; then
+				# Held in their place alone – elsewhere that commit still makes its change
+				if (( ${#HELD} )); then
+					PLACED=()
+					for L in "${(@f)$(_HELD_IN_PLACE "$WT" "$CUR" "$TREE" "$F" "$MADE" "${(@k)OWN}")}"; do [ -n "$L" ] && PLACED[$L]=1; done
+					RES=("${HELD[@]}") HELD=() HELD_SIG=0 HUNK_HELD=()
+					for L in "${RES[@]}"; do
+						(( ${+PLACED[${L#*$'\t'}]} )) || continue
+						HELD+=("$L") HELD_SIG+=1
+						[[ "${L#*$'\t'}" == +* ]] && HUNK_HELD[${L%%$'\t'*}]=1
+					done
+				fi
 				# A held line it removes from a hunk putting lines in its place, none of them held,
 				# at a place a hunk of the stop's own commits covers, is a rewrite the stop's commit
 				# makes again – superseded where most of its change survives
