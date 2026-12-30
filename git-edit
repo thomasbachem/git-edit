@@ -26328,6 +26328,8 @@ _GUARD_ABSORBED () {
 			fi
 			# Its own change's lines the replay lost, as many times as it lost each
 			LOSTL=("${(@f)$(LC_ALL=C comm -23 <(_COMMIT_CHANGE_LINES "$WT" "$O" "$FILE" | LC_ALL=C sort) <([ -n "$R" ] && _COMMIT_CHANGE_LINES "$WT" "$R" "$FILE" | LC_ALL=C sort))}")
+			# Nothing lost, nothing to judge – as for most of the commits above a deep fold
+			(( ${#${(@)LOSTL:#}} )) || continue
 			HELD=() UNDONE=() TEXT_IN=() CARRIED=()
 			for T in "${INTO[@]}"; do
 				_STOP_GONE_PATHS "$WT" "$T"
