@@ -228,7 +228,7 @@ Every run ends with a single status line, written as prose and anchored by `git-
 git-edit: ok – <ref> moved <old-sha> → <new-sha>[ – <sha> (<subject>) gone[ and <n> more]][ – <sha>'s edits to <path> landed with <sha>[ and <n> more]][ – <path>:<line> put back by <sha> (<subject>)[ and <n> more]][ – after losing the race[ twice, last] to <who>]
 git-edit: ok – <ref> unchanged[, <why>]
 git-edit: error – <reason>
-git-edit: conflict – resolve in <worktree> (<files>); then 'git edit --continue' or 'git edit --abort'
+git-edit: conflict – resolve in <worktree> (<files>); then 'git edit --continue' or 'git edit --abort'[ – <what stopped its resolution>]
 git-edit: paused – <operation> <sha> in <worktree>; then 'git edit --continue' or 'git edit --abort'
 git-edit: paused – verify failed at <sha> in <worktree>; output in <path>; then 'git edit --continue' (re-verify), '--no-verify --continue' (apply anyway), or 'git edit --abort'
 git-edit: paused – <operation> <sha> is <label>'s[ ("<name>")], not yours: leave it to that caller, or wait for it ('--allow-other-actor' takes it on)

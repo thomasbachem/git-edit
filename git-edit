@@ -1235,6 +1235,7 @@ USAGE () {
 	ECHO_E "\e[0;94m         git-edit: ok – selftest <passed>/<total> passed[ – <what ran>]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: error – <reason>\e[0m"
 	ECHO_E "\e[0;94m         git-edit: conflict – resolve in <worktree> (<files>); then 'git edit --continue' or 'git edit --abort'\e[0m"
+	ECHO_E "\e[0;94m                           [ – <what stopped its resolution>]\e[0m"
 	ECHO_E "\e[0;94m         git-edit: paused – <operation> <sha> in <worktree>; then 'git edit --continue' or 'git edit --abort'\e[0m"
 	ECHO_E "\e[0;94m         git-edit: paused – verify failed at <sha> in <worktree>; output in <path>; then 'git edit --continue'\e[0m"
 	ECHO_E "\e[0;94m                           (re-verify), '--no-verify --continue' (apply anyway), or 'git edit --abort'\e[0m"
@@ -1802,13 +1803,13 @@ EMIT_DRY_RUN () {
 
 # Emits the conflict trailer, naming the worktree to resolve in and its unmerged files
 EMIT_CONFLICT () {
-	# Args: <worktree-path> [<unmerged files, one per line>]
+	# Args: <worktree-path> [<files, one per line>] [<why a resolved stop stands again>]
 	_DEPS_NOTE_PAUSE "$1"
 	local FILES_PART=""
 	if [ -n "$2" ]; then
 		FILES_PART=" (${(j:, :)${(f)2}})"
 	fi
-	_EMIT_TRAILER "git-edit: conflict – resolve in $1$FILES_PART; then 'git edit --continue' or 'git edit --abort'"
+	_EMIT_TRAILER "git-edit: conflict – resolve in $1$FILES_PART; then 'git edit --continue' or 'git edit --abort'${3:+ – $3}"
 	_STATUS_EMITTED=true
 }
 
@@ -26600,7 +26601,7 @@ _GUARD_RESOLUTION_CLEAN () {
 		PRINT_ERR "The resolution still contains conflict markers – refusing to continue"
 		printf '%s\n' "${BAD[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}  /;s/\$/${_OFF}/" >&2
 		ECHO_E "\e[0;31m  Strip them in $(_LIT "$WT") – staged, or amended into a commit made there – then 'git edit --continue', or 'git edit --abort'.\e[0m" >&2
-		EMIT_CONFLICT "$WT" "${(F)BAD}"
+		EMIT_CONFLICT "$WT" "${(F)BAD}" "the resolution still holds conflict markers"
 		_PAUSE_EXIT 2 conflict
 	fi
 }
@@ -26760,7 +26761,7 @@ _GUARD_STOP_TAKES_IN () {
 	[ -n "$MOVABLE" ] && (( ${#${(u)FROMS[@]}} == 1 )) && _FOLDS_INTO "$STOP" && \
 		_PRINT_MOVE_FIRST "$WT" "$STOP" "${FROMS[1]}" "this pause cancelled with 'git edit --abort'"
 	ECHO_E "\e[0;31m  Or 'git edit --continue' again on this same resolution to go on, the landing judging what that commit lost.\e[0m" >&2
-	EMIT_CONFLICT "$WT" "${(F)${(u)FOUND_FILES[@]}}"
+	EMIT_CONFLICT "$WT" "${(F)${(u)FOUND_FILES[@]}}" "the resolution takes in what ${FROMS[1]:0:7} changes$( (( ${#${(u)FROMS[@]}} > 1 )) && print -r -- " and $(( ${#${(u)FROMS[@]}} - 1 )) more"), 'git edit --continue' again keeps it"
 	_PAUSE_EXIT 2 conflict
 }
 
@@ -26883,7 +26884,7 @@ _GUARD_STOP_MODES () {
 	printf '%s\n' "${BAD[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}  /;s/\$/${_OFF}/" >&2
 	ECHO_E "\e[0;31m  Restore it, then 'git edit --continue' – or pass --allow-mode-change to keep it:\e[0m" >&2
 	printf '%s\n' "${FIX[@]}" | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}    /;s/\$/${_OFF}/" >&2
-	EMIT_CONFLICT "$WT" "${(F)BADPATHS}"
+	EMIT_CONFLICT "$WT" "${(F)BADPATHS}" "the resolution changes a file mode"
 	_PAUSE_EXIT 2 conflict
 }
 

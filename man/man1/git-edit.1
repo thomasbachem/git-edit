@@ -2687,7 +2687,7 @@ git\-edit: ok \(en carried <n> path(s) across <old-sha>..<new-sha>
 git\-edit: ok \(en no operation in flight
 git\-edit: ok \(en selftest <passed>/<total> passed[ \(en <what ran>]
 git\-edit: error \(en <reason>
-git\-edit: conflict \(en resolve in <worktree> (<files>); then 'git edit --continue' or 'git edit --abort'
+git\-edit: conflict \(en resolve in <worktree> (<files>); then 'git edit --continue' or 'git edit --abort'[ \(en <what stopped its resolution>]
 git\-edit: paused \(en <operation> <sha> in <worktree>; then 'git edit --continue' or 'git edit --abort'
 git\-edit: paused \(en verify failed at <sha> in <worktree>; output in <path>; then 'git edit --continue' (re-verify), '--no-verify --continue' (apply anyway), or 'git edit --abort'
 git\-edit: paused \(en mode change at <sha> in <worktree>; then 'git edit --continue' (re-check), '--allow-mode-change --continue' (apply anyway), or 'git edit --abort'
@@ -2738,6 +2738,12 @@ commit dropped where those lines are its whole change; the edit itself landed
 as asked.
 A run that lost the race and ran itself again names who moved the branch,
 the last time where it lost twice.
+.PP
+.I "<what stopped its resolution>"
+tells a stop whose staged resolution was sent back from a conflict just met
+\(em markers still in it, a file mode it changes, or lines of a later commit it
+takes in, that commit named. Resuming on the same resolution lets the last go
+on, the landing judging what that commit lost.
 .B "nothing verified"
 ends a run that
 .B \-\-verify
