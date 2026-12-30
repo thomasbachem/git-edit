@@ -1,7 +1,8 @@
 # A value gone missing, a flag name running on, a resume given more to do, a stale range end and a
 # `-C` path holding an `=` or landing in the checkout each read as given – refused or resolved
 _ST_SCENARIO "\e[1;96m[147] arguments read as given: a missing value, a run-on flag, a busy resume, a stale range end, a -C path\e[0m"
-local AG_T AG_OLD AG_ORPH AG_WT AG_P
+local AG_T AG_OLD AG_ORPH AG_WT AG_P AG_F
+local -a AG_OUT
 _AG_NEW () {
 	# Args: <name> – a repo of `AG c1` … `AG c5`, adding a.txt … e.txt
 	local F N=0
@@ -36,8 +37,19 @@ _ST_OUT_HAS "a value stuck to an input flag too" 'Unknown option: --rmc.txt'
 _ST_RUN --carryfoo
 _ST_OUT_HAS "and to a flag whose value is optional" 'Unknown option: --carryfoo'
 _ST_RUN -M=HEAD~1 --text "AG reworded"
-_ST_EQ "a commit glued onto -M refuses" "${RC}:$(git rev-parse HEAD)" "1:$AG_T"
-_ST_OUT_HAS "naming the form it takes" '^git-edit: error – -M takes no value – name the commit after it: git edit -M HEAD~1$'
+_ST_EQ "a commit glued onto -M is the one it rewords" "${RC}:$(git log -1 --format=%s HEAD~1)" "0:AG reworded"
+AG_T=$(git rev-parse HEAD)
+_ST_RUN -M= --text "AG none"
+_ST_EQ "one glued on empty refuses" "${RC}:$(git rev-parse HEAD)" "1:$AG_T"
+_ST_OUT_HAS "as a lookup that found nothing" "^git-edit: error – -M's value is empty"
+for AG_F in -e -M -d -S --edit --reword --drop --resquash; do
+	_ST_RUN "$AG_F=no=such"
+	AG_OUT+=("${OUT##*$'\n'}")
+done
+_ST_EQ "each mode takes one glued on, short and long" "${(F)${(@u)AG_OUT}}" "git-edit: error – Unknown <commit>: no=such"
+_ST_RUN --message="AG text" HEAD
+_ST_EQ "a message glued onto the editor's flag refuses" "${RC}:$(git rev-parse HEAD)" "1:$AG_T"
+_ST_OUT_HAS "naming the flag that takes one" 'pass the message as --text=<msg>$'
 _ST_RUN --amend-into=HEAD~1 --verify=true --verify-span -- b.txt
 _ST_EQ "while --verify-span itself still gates the fold" "${RC}:$(git show HEAD~1:b.txt | tail -1)" "0:more"
 # A resume or cancel given a commit or a mode beside it refuses, the pause left as it was

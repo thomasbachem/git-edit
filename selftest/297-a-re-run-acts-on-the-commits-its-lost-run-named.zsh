@@ -39,7 +39,7 @@ _RN_FILES () {
 export GIT_EDIT_NO_RERUN=
 
 _RN_NEW rn1
-_ST_RUN --verify="$TMP/rn-race.sh" -d HEAD~1
+_ST_RUN --verify="$TMP/rn-race.sh" -d=HEAD~1
 _ST_EQ "a drop of HEAD~1 losing the race drops B on its re-run, not C" "$RC:$(_RN_LOG)" "0:peer,C,A,base,"
 _ST_OUT_HAS "losing the race once" '^Lost the race – .* re-run 1 of 2'
 _ST_OUT_HAS "its trailer naming the race lost" "^git-edit: ok – refs/heads/main moved .* – after losing the race to a commit outside git-edit (commit 'peer')$"

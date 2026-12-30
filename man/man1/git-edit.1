@@ -234,7 +234,15 @@ where it is meant. A long option's value is given apart or after
 .BR = ,
 so a word running on past an option's name, as
 .BR \-\-text\-file ,
-is an unknown option. A \fIcommit\fR may be
+is an unknown option. The first \fIcommit\fR of
+.BR \-e ,
+.BR \-M ,
+.B \-d
+and
+.B \-S
+goes after the flag or on it, as
+.BI \-M= commit\fR.
+A \fIcommit\fR may be
 a range \fIA\fB..\fIB\fR, which includes both its ends, unlike git's own. With
 either end an earlier rewrite orphaned, each commit of the range as named
 resolves alone, as a single \fIcommit\fR does, since the span between their

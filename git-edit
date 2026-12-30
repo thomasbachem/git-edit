@@ -75,7 +75,7 @@ _UNSET_OWN () {
 	_CALLER_ENV=("${KEPT[@]}")
 }
 _UNSET_OWN ACTION ALL_FILES AMEND_INTO_TARGET AMEND_NEW_HEAD AMEND_OLD_SHA AMEND_PATHSPECS AMEND_REF \
-	AMEND_SOURCE AMEND_TREE AMEND_TREE_GIVEN ARG_KIND ARG_SCAN ARG_SHA C CHAIN COMMIT COMMITS COMMITS_DESIRED \
+	AMEND_SOURCE AMEND_TREE AMEND_TREE_GIVEN ARGS_READ ARG_KIND ARG_SCAN ARG_SHA C CHAIN COMMIT COMMITS COMMITS_DESIRED \
 	COMMITS_RESOLVED COMMITS_TOPO COMMIT_GOT CARRY_KIND CARRY_MIX CARRY_NEW CARRY_NNEW CARRY_NOLD CARRY_OLD CARRY_PATH CARRY_TO D DIFF_N DIFF_O DIFF_PATHS DIR_FROM DIR_HAS_EQUALS DIR_MOVED DIR_PARTLY DIR_RENAMED \
 	DIR_RESPELT DIR_STAYS DIR_TAKEN DIR_TO EDIT_TARGET EDITS_ABOVE EDITS_AT EDITS_BELOW EDITS_DERIVED EDITS_NEW EDITS_NNEW EDITS_NOLD EDITS_OLD EDITS_PATH EDITS_TIP_OK EDITS_UNDERIVED EXEC_BASE \
 	EXEC_ALTERED EXEC_CHANGED EXEC_CHECKS EXEC_DRY_BASE EXEC_DRY_BUILT EXEC_GONE EXEC_LABEL EXEC_NEW_HEAD EXEC_PEER_MOVE EXEC_PLACED EXEC_REPORT \
@@ -31041,7 +31041,9 @@ VERIFY_APART=false
 # Per input flag, `a` or `g` for each value in order – given apart or glued on
 typeset -A INPUT_FORMS
 ARG_SCAN=flags
+ARGS_READ=()
 for ARG in "$@"; do
+	ARGS_READ+=("$ARG")
 	# A value given apart that is itself a flag means the value went missing
 	# – zparseopts would take the flag as the value, and the run then misread what is left
 	if [ "$ARG_SCAN" = value ] && [[ "$ARG" == (--(abort|after|dir|resquash|reword|allow-mode-change|allow-new-path|allow-other-actor|allow-pushed|amend-into|at|base|before|carry|chmod|commit|continue|drop|dry-run|edit|edits|exec|help|jobs|land|message|move|no-verify|no-verify-span|onto|patch|put|reorder|rm|selftest|skip|snapshot|split|squash|status|subject|text|tree|undo|verify|verify-span|version|wait|whole|yes)(|=*)|-[CdehMmSsy]) ]]; then
@@ -31074,15 +31076,23 @@ for ARG in "$@"; do
 			PRINT_ERR "Unknown option: $ARG"
 			exit 1
 			;;
-		# One naming a commit with no value of its own reads `=<sha>` glued on as a bundle of letters
-		# – `-M=<sha>` refused as "-=" – so the form it takes is named instead
-		-[deMmS]=*|--(drop|edit|message|reword|resquash)=*)
+		# A commit glued on to the mode it follows, as `--amend-into=<sha>` takes one, given apart
+		-[deMS]=?*|--(drop|edit|reword|resquash)=?*) ARGS_READ[-1]=("${ARG%%=*}" "${ARG#*=}") ;;
+		-[deMS]=|--(drop|edit|reword|resquash)=)
+			PRINT_ERR "${ARG%=}'s value is empty – it names a commit, and nothing was done"
+			ECHO_E "\e[0;31m  Give it one as ${ARG%=} <sha> – a lookup feeding it, like \$(git log …), found nothing.\e[0m" >&2
+			exit 1
+			;;
+		# Asks for an editor, so a message glued on would read as a bundle of letters, refused as "-="
+		-m=*|--message=*)
 			_USAGE_POINT=1
-			PRINT_ERR "${ARG%%=*} takes no value – name the commit after it: git edit ${ARG%%=*} ${ARG#*=}"
+			PRINT_ERR "${ARG%%=*} opens an editor and takes no value – pass the message as --text=<msg>"
 			exit 1
 			;;
 	esac
 done
+
+set -- "${ARGS_READ[@]}"
 
 zmodload zsh/zutil
 # Parses the flags with `zparseopts`:
