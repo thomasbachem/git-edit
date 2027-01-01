@@ -5683,7 +5683,7 @@ GIT_CARRY () {
 # the carry bringing each along: the bare one from the mark, else one from the file's recorded base,
 # or the file's own merge where no carry starts from that base
 _STATUS_UNBROUGHT () {
-	local CO REF TIP M P B OURS FROM
+	local CO REF TIP M P N B OURS FROM
 	local -i KM KB
 	local -a R STEP_FROM STEP_TO
 	local -A UNBROUGHT FB_BLOB BY_FROM
@@ -5697,11 +5697,11 @@ _STATUS_UNBROUGHT () {
 	KM=${STEP_FROM[(Ie)$M]}
 	_UNBROUGHT_READ "$CO"
 	for P in "${(@k)UNBROUGHT}"; do
-		R=(${=UNBROUGHT[$P]})
+		R=(${=UNBROUGHT[$P]}) N=$P
 		# One merged by hand since lacks nothing
 		if [ -f "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
-			_BLOB_AT "${R[1]}" "$P"
-			B=$REPLY
+			_BASE_BLOB "${R[1]}" "${R[3]}" "$P"
+			B=$REPLY N=${reply[1]}
 			_BLOB_AT "${R[3]}" "$P"
 			if [ -n "$B" ] && [ -n "$REPLY" ] && OURS=$(git -C "$CO" hash-object -w -- "$P" 2>/dev/null) && [ -n "$OURS" ]; then
 				_HAND_MERGED "$OURS" "$B" "$REPLY" "${R[5]}" && continue
@@ -5718,7 +5718,7 @@ _STATUS_UNBROUGHT () {
 		if [ "$(git cat-file -t "${R[1]}" 2>/dev/null)" != commit ]; then
 			_AT_TOP "$CO"
 			B=$REPLY
-			_MERGE_CMD "${R[1]}" "$TIP" "$P" "$P" "$P"
+			_MERGE_CMD "${R[1]}" "$TIP" "$N" "$P" "$P"
 			PRINT_TEXT "Left unbrought by a run's sync, its edits conflicting with what landed: %s – merge that in, markers and all, once you mean to resolve it: %s" 33 "$(_ALL_PATHS "$P")" "$B$REPLY"
 			continue
 		fi
@@ -5728,7 +5728,7 @@ _STATUS_UNBROUGHT () {
 		if (( ! KB )); then
 			_AT_TOP "$CO"
 			B=$REPLY
-			_MERGE_CMD "${R[1]}" "$TIP" "$P" "$P" "$P"
+			_MERGE_CMD "${R[1]}" "$TIP" "$N" "$P" "$P"
 			PRINT_TEXT "Left unbrought by a run's sync, still lacking what landed past %s: %s – bring it along with: %s" 33 "${R[1]:0:7}" "$(_ALL_PATHS "$P")" "$B$REPLY"
 			continue
 		fi
@@ -7498,8 +7498,8 @@ _SYNC_CHECKOUT () {
 				UR=(${=${ULINE%%$'\t'*}})
 				P=${ULINE#*$'\t'}
 				[ "${UR[2]}" = "$CO_REF" ] && [ "${UR[3]}" = "$NEW" ] && [ "${UR[4]}" = "$OLD" ] && (( ${+IS_DIRTY[$P]} )) || continue
-				_BLOB_AT "${UR[5]}" "$P"
-				[ -n "$REPLY" ] && _FILE_BASE_SET "$P" "${UR[5]}" "$P" "$REPLY"
+				_BASE_BLOB "${UR[5]}" "${UR[4]}" "$P"
+				[ -n "$REPLY" ] && _FILE_BASE_SET "$P" "${UR[5]}" "${reply[1]}" "$REPLY"
 			done
 		fi
 	fi
@@ -7508,16 +7508,16 @@ _SYNC_CHECKOUT () {
 	if (( ${#RENAME_SRCS} )); then
 		local -A UNBROUGHT FB_BLOB
 		local -a REC
-		local _MERGE_FILE_IDS=- RB RA RW
+		local _MERGE_FILE_IDS=- RB RA RW RN
 		_UNBROUGHT_READ "$CO"
 		for P in "${RENAME_SRCS[@]}"; do
 			(( ${+UNBROUGHT[$P]} && ! ${+RENAMED_FROM[$P]} && ! ${+FB_TIP[$P]} )) && [ -f "$CO/$P" ] && [ ! -L "$CO/$P" ] || continue
 			REC=(${=UNBROUGHT[$P]})
-			_BLOB_AT "${REC[1]}" "$P"; RB=$REPLY
+			_BASE_BLOB "${REC[1]}" "${REC[3]}" "$P"; RB=$REPLY RN=${reply[1]}
 			_BLOB_AT "${REC[3]}" "$P"; RA=$REPLY
 			# Stored, as the merges read it by its ID
 			[ -n "$RB" ] && [ -n "$RA" ] && [ "$RA" != "$RB" ] && RW=$(git -C "$CO" hash-object -w -- "$P" 2>/dev/null) && [ -n "$RW" ] || continue
-			_HAND_MERGED "$RW" "$RB" "$RA" "${REC[5]}" || _FILE_BASE_SET "$P" "${REC[1]}" "$P" "$RB"
+			_HAND_MERGED "$RW" "$RB" "$RA" "${REC[5]}" || _FILE_BASE_SET "$P" "${REC[1]}" "$RN" "$RB"
 		done
 	fi
 	# A path taken back on the way stays only where its file has a base of its own
@@ -7735,6 +7735,8 @@ _SYNC_CHECKOUT () {
 		# An intent-to-add one too where an empty file landed, its empty blob staging nothing
 		[ "$I" != conflict ] && [ "$I" != "${DIFF_O[$P]}" ] && { [ "$I" != "${DIFF_N[$P]}" ] || (( ${+ITA[$P]} )); } && \
 			_ENTRY_SUPERSEDED "$P" "$I" "${DIFF_N[$P]}" && IDX_ENT[$P]=${DIFF_O[$P]}
+		# A bare `git mv` by hand, the old name's content at the new one, stages nothing of its own
+		[ -n "$I" ] && [ -z "${DIFF_O[$P]}" ] && [ "$I" != "${DIFF_N[$P]}" ] && [ "$I" = "${FB_ENT[$P]:-${DIFF_O[${RENAMED_FROM[$P]}]}}" ] && IDX_ENT[$P]=""
 	done
 	# A path git refused stays as it was – one staged since the read above is a peer's, left as staged,
 	# one with edits goes to the merge below, and the rest takes its entry from what landed where git
@@ -8111,7 +8113,7 @@ _SYNC_CHECKOUT () {
 		# A sync leaves a file whose removal is staged by hand untracked, and one
 		# staged as neither side has it and edited past that whole, staging and all
 		if [ "$HOW" = sync ] && [ "$SRC" = "$P" ] && [ -z "$HOOK_BASE" ]; then
-			if [ -z "$I" ]; then
+			if [ -z "$I" ] && [ -n "$O" ]; then
 				LEFT+=("$NP – its removal staged, the file untracked")
 				continue
 			fi
@@ -8124,7 +8126,7 @@ _SYNC_CHECKOUT () {
 		fi
 		_HASH_READ "$CO" "$SRC"
 		OURS=$REPLY
-		_WORKTREE_MODE "$CO" "$SRC" "${O% *}" "$FILEMODE" "${I% *}"
+		_WORKTREE_MODE "$CO" "$SRC" "${${O:-$FBE}% *}" "$FILEMODE" "${I% *}"
 		WTM=$REPLY
 		# As the lists below show it, a rename's with its source
 		ITEM="${NS:+$NS → }$NP"
@@ -8204,8 +8206,8 @@ _SYNC_CHECKOUT () {
 		   [ -n "${_LANDED_OWN[1]}" ] && [ "${_LANDED_OWN[1]}" -ef "$CO" ] && (( ${_LANDED_OWN[(Ie)$P]} > 1 )); then
 			CB=""
 			[ -n "$WHOLE_TREE" ] && CB=$(git rev-parse -q --verify "$WHOLE_TREE:$P" 2>/dev/null)
-			if (( ! ${_LANDED_INPUTS[(Ie)$P]} )) || _HAND_MERGED "$OURS" "${O#* }" "${CB:-${N#* }}" || \
-			   { (( ${_LANDED_PUTS[(Ie)$P]} )) && ! _MERGE_LANDING "$OURS" "${O#* }" "${CB:-${N#* }}" > /dev/null; }; then
+			if (( ! ${_LANDED_INPUTS[(Ie)$P]} )) || _HAND_MERGED "$OURS" "${${O:-$FBE}#* }" "${CB:-${N#* }}" || \
+			   { (( ${_LANDED_PUTS[(Ie)$P]} )) && ! _MERGE_LANDING "$OURS" "${${O:-$FBE}#* }" "${CB:-${N#* }}" > /dev/null; }; then
 				# Below <old> only past a landing the checkout missed – an own stage's record is no such
 				BELOW=""
 				[ "$FBT" != "$OLD" ] && [ -n "$BROUGHT_AT" ] && [ "$BROUGHT_AT" != "$OLD" ] && BELOW=1
@@ -8320,6 +8322,7 @@ _SYNC_CHECKOUT () {
 				if _SAME_ENTRY "$CO/$SRC" "$CO/$P"; then
 					_MOVE_ONTO "$CO/$SRC" "$CO/$P"
 					L=""
+					[ -L "$CO/$P" ] || NOT_BROUGHT[$P]=$FBT
 				else
 					if [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
 						_CARRY_TAKE "$CO" "$P" "$N" ""
@@ -8391,6 +8394,7 @@ _SYNC_CHECKOUT () {
 				# – it takes the new name, the merge taking both other sides from the commits
 				mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
 				_MERGE_CMD "$FBT" "$NEW" "$FBN" "$P" "$P"
+				NOT_BROUGHT[$P]=$FBT
 			else
 				# A rename's new path takes what landed, the edits staying untracked
 				# at the old one, which the merge leaves for whoever resolves it to remove
@@ -8809,6 +8813,25 @@ _BLOB_AT () {
 	REPLY=${FB_BLOB[$1:$2]}
 }
 
+# Puts into `REPLY` the blob <path> of <new> had at <tip>, and into `reply` its name there
+# – its old one where a rename on the way to <new> gave it its own
+_BASE_BLOB () {
+	# Args: <tip> <new> <path> – the caller declares `FB_BLOB`
+	local -a RF
+	local -i K
+	reply=("$3")
+	_BLOB_AT "$1" "$3"
+	[ -z "$REPLY" ] || return 0
+	RF=(${(0)"$(git diff -z -M --name-status --diff-filter=R "$1" "$2" 2>/dev/null)"})
+	for (( K = 1; K + 2 <= ${#RF}; K += 3 )); do
+		[ "${RF[K + 2]}" = "$3" ] || continue
+		reply=("${RF[K + 1]}")
+		_BLOB_AT "$1" "${RF[K + 1]}"
+		break
+	done
+	return 0
+}
+
 # Tells whether the edits in blob <ours> lack the change a landing made from blob
 # <before> to blob <after> – 0 where they do, 1 where they hold it, its changes all
 # among theirs in place where the merge conflicts, 2 where no text merge tells, a binary say
@@ -8921,9 +8944,9 @@ _FILE_BASES () {
 		if (( ${+UNBROUGHT[$P]} )); then
 			REC=(${=UNBROUGHT[$P]})
 			_BLOB_AT "${REC[3]}" "$P"; A=$REPLY
-			_BLOB_AT "${REC[1]}" "$P"; BB=$REPLY
+			_BASE_BLOB "${REC[1]}" "${REC[3]}" "$P"; BB=$REPLY FROM=${reply[1]}
 			if [ -n "$BB" ]; then
-				[ -n "$A" ] && [ "$A" != "$BB" ] && _HAND_MERGED "$W" "$BB" "$A" "${REC[5]}" || BT=${REC[1]} BN=$P
+				[ -n "$A" ] && [ "$A" != "$BB" ] && _HAND_MERGED "$W" "$BB" "$A" "${REC[5]}" || BT=${REC[1]} BN=$FROM
 			fi
 		fi
 		# Else each landing, newest first
@@ -8945,6 +8968,8 @@ _FILE_BASES () {
 				_BLOB_AT "${STEP_FROM[S]}" "$FROM"; B=$REPLY
 				[ -n "$B" ] || break
 				_BLOB_AT "${STEP_TO[S]}" "$NAME"; A=$REPLY
+				# At a name <old> lacks, the file renamed by hand, unless it holds little of it
+				[ -n "${DIFF_O[$P]}" ] || _HOLDS_MOST_OF "$W" "$A" || _HOLDS_MOST_OF "$W" "$B" || { CT="" CN=""; break; }
 			fi
 			SEEN[$B]=1
 			if [ "$W" = "$B" ]; then BT=${STEP_FROM[S]} BN=$FROM BB=$B; break; fi
@@ -8965,9 +8990,10 @@ _FILE_BASES () {
 			NAME=$FROM
 		done
 		[ -z "$BT" ] && [ -n "$CT" ] && BT=$CT BN=$CN BB=$CB
-		# No text merge tells, or a peer's staging on the path tells another story – the one base
+		# No text merge tells, or a peer's staging on a path <old> has
+		# tells another story – the one base
 		I=${IDX_ENT[$P]}
-		if [ "$CN" = - ] || { [ -n "$BT" ] && [ -n "$I" ] && [ "${I#* }" != "${DIFF_O[$P]#* }" ] && [ "${I#* }" != "${DIFF_N[$P]#* }" ] && \
+		if [ "$CN" = - ] || { [ -n "$BT" ] && [ -n "$I" ] && [ -n "${DIFF_O[$P]}" ] && [ "${I#* }" != "${DIFF_O[$P]#* }" ] && [ "${I#* }" != "${DIFF_N[$P]#* }" ] && \
 		   (( ! ${+SEEN[${I#* }]} && ! ${+UNBROUGHT[$P]} )); }; then
 			FALLBACK+=("$P")
 			continue
@@ -16197,11 +16223,13 @@ _GUARD_WHOLE_LANDINGS () {
 			ECHO_E "\e[0;31m  Your $(_LIT "$(_SHQ "$P")") edits lines that landed and reads as lacking others – where '$(_LIT "${AT}$DIFF -- $(_QUOTE_PATHS "$P")")' shows only your own edits on top of what landed, restoring none of what it replaced, pass --base as above, else $Q.\e[0m" >&2
 		done
 	fi
-	# A file a landing since renamed into place, moved there by hand, goes back
-	# to the name the carry's tip has first – the carry takes its edits from there alone
+	# A file a landing since renamed into place, moved there by hand, goes back to the name the
+	# carry's tip has first, where the carry takes its edits from – bar one on record from that tip
 	local -a BACK BACK_PATHS
 	for P in "${CARRIED[@]}"; do
 		Q=${NAME_WAS[$OLDEST_K:$P]}
+		[ -n "$UB_READ" ] || [ -z "$Q" ] || { UB_READ=1; _UNBROUGHT_READ "$TOPDIR"; }
+		[ "${${UNBROUGHT[$P]}%% *}" = "$OLDEST_OLD" ] && continue
 		[ -n "$Q" ] && _NAME_FREE "$TOPDIR" "$WHOLE_HEAD" "$Q" && _MOVE_BACK_STAGED_OK "$TOPDIR" "$P" && BACK+=("$P" "$Q") BACK_PATHS+=("$P")
 	done
 	_MOVE_BACK_CMD "$TOPDIR" "${BACK[@]}"
@@ -16378,8 +16406,11 @@ _GUARD_WHOLE_LANDINGS () {
 		(( ${#REWRITTEN} )) && ECHO_E "\e[0;31m  Your change takes back what landed on $(_LIT "$(_ALL_PATHS -q "${REWRITTEN[@]}")") – what ${_WHOLE_WHAT#Changed by } compose there rewrites the landed lines: where that is meant pass --base as above, else leave out the part undoing them (the tip's copy: git show ${WHOLE_HEAD:0:12}:<path>), then run this again.\e[0m" >&2
 		REWRITTEN=()
 	fi
+	local -A FB_BLOB
 	for P in "${UNB[@]}"; do
-		_MERGE_CMD "${UNB_AT[$P]}" "$WHOLE_HEAD" "$P" "$P" "$P"
+		# Its name there read off the landing on record, as later ones can leave too little to pair it
+		_BASE_BLOB "${UNB_AT[$P]}" "${${UNBROUGHT[$P]}[(w)3]:-$WHOLE_HEAD}" "$P"
+		_MERGE_CMD "${UNB_AT[$P]}" "$WHOLE_HEAD" "${reply[1]}" "$P" "$P"
 		ECHO_E "\e[0;31m  Your checkout's $(_LIT "$(_SHQ "$P")") still sits on ${UNB_AT[$P]:0:7}, where the sync of what landed conflicted with its edits – merge that in, markers and all, with: $(_LIT "${AT}$REPLY") – resolve the conflict, then $Q.\e[0m" >&2
 	done
 	# A binary no merge reads – the edits made again on what landed, which `--base` then lets through

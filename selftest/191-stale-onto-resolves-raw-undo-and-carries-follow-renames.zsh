@@ -224,16 +224,21 @@ _ST_OUT_HAS "a staged fold names the unstaging, the move back and the carry" \
 	"which leaves the rest of the staging as it is, with: git restore --staged -- h && \[ ! -e f \] && \[ ! -L f \] && mv -- h f && git edit --carry=${OV_T0:0:12}$"
 _ST_OUT_HAS "and the staging again" "^  Then stage them again with: git add -- h "
 OV_CMD=$(sed -n 's/.*which leaves the rest of the staging as it is, with: //p' <<<"$OUT")
+# The move back checks the old name again as it runs
+print -r -- precious > f
+GIT_EDIT_ACTOR=ov-a _OV_FOLLOW "$OV_CMD"
+_ST_EQ "a file put at the old name since stops the move back as printed, kept" "$?:$(<f):$(_OV_KEPT "$(<h)")" "1:precious:1"
+mv f "$TMP/ov6-f"
 GIT_EDIT_ACTOR=ov-a _OV_FOLLOW "$OV_CMD"
 git add -- h
 GIT_EDIT_ACTOR=ov-a _ST_RUN --amend-into="$OV_TIP" -- h
 _ST_EQ "followed as printed, the fold keeps every landing" "$RC:$(_OV_KEPT "$(git show HEAD:h)")" "0:3"
 
-# The move back checks the old name again as it runs – a file put there since stops it, kept –
-# and with the old name taken, a directory or a file at the tip, the guard merges into the new name
+# A file on record from before its first landing takes the carry where it is, no move back
+# – with the old name taken, a directory or a file at the tip, the guard merges into the new name
 for OV_I in 1 2 3; do
 	_ST_PZ_NEW ov7-$OV_I
-	print -l "f line "{1..20} > f && git add f && git commit -qm "OV7 base"
+	print -l "f line "{1..20} > f && git add f && git commit -qm "OV7 base" && OV_T0=$(git rev-parse HEAD)
 	print -l "f line 1 A-EDIT" "f line "{2..20} > f
 	GIT_EDIT_ACTOR=ov-b _ST_RUN_UNSYNCED --commit --text "OV7 B" --edits '{"f": [["f line 8\n", "f line 8 B\n"]]}'
 	GIT_EDIT_ACTOR=ov-c _ST_RUN_UNSYNCED --exec -- sh -c "git mv f h && git commit -qm 'OV7 C'"
@@ -244,10 +249,8 @@ for OV_I in 1 2 3; do
 	GIT_EDIT_ACTOR=ov-d _ST_RUN_UNSYNCED --commit --text "OV7 D" --edits '{"h": [["f line 18\n", "f line 18 D\n"]]}'
 	if [ $OV_I = 1 ]; then
 		GIT_EDIT_ACTOR=ov-a _ST_RUN --commit --text "OV7 A" -- h
-		OV_CMD=$(sed -n 's/.*where the carry takes the edits from, with: \(.*\) – then run this again\.$/\1/p' <<<"$OUT")
+		_ST_OUT_HAS "the file committed whole names the carry alone" "^  Merge your edits onto what landed with 'git edit --carry=${OV_T0:0:12}', then run this again\.$"
 		print -r -- precious > f
-		GIT_EDIT_ACTOR=ov-a _OV_FOLLOW "$OV_CMD"
-		_ST_EQ "a file put at the old name since stops the move back as printed, kept" "$?:$(<f):$(_OV_KEPT "$(<h)")" "1:precious:1"
 	else
 		_ST_OUT_HAS "with the old name taken, a landing names the bare carry ($OV_I)" \
 			"edits merged onto it: git edit --carry$"

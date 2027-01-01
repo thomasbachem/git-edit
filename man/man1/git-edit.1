@@ -2873,7 +2873,9 @@ index entry taking what landed, kept on record and named with the bare
 that brings it along once it can be.
 .PP
 A renamed file's edits follow it to the new path, its destination landing on
-its own where they can't. Edits on a file the move removed stay, untracked.
+its own where they can't. A file you gave that name by hand beforehand takes
+the move as it would have under the old one, unless it holds little of what
+landed. Edits on a file the move removed stay, untracked.
 So do edits on one renamed out of a sparse checkout, whose new path takes its
 entry alone, named with the
 .B \-\-carry

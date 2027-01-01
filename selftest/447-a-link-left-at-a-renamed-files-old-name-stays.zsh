@@ -1,8 +1,8 @@
 # A link left at a renamed file's old name, pointing to the new one, is an entry of its own, though
 # `-ef` reads it as the file – it stays where it is, the file holding what it held:
 # • A fold, a landing and a carry write nothing over the file, its uncommitted edits kept
-# • Committed whole without what landed, the file is refused with the merge to run – never a carry,
-#   which has no old name to take it from
+# • Staged and edited past that, then committed whole without what landed, the file is refused
+#   with the merge to run – never a carry, which has no old name to take it from
 _ST_SCENARIO "\e[1;96m[447] a link left at a renamed file's old name stays, the file it points to kept\e[0m"
 local LK_OLD LK_HELD
 # Makes a repo whose `topic` renames `old` to `new`, `main`'s checkout too by hand, leaving a link
@@ -38,7 +38,7 @@ _ST_RUN --carry="$LK_OLD"
 _ST_EQ "as does a carry" "$([ -L new ] && print link):$(<new):$(readlink old)" ":$LK_HELD:new"
 
 _S447_NEW lk4 30
-print -l {1..4} mine {6..40} > new
+print -l {1..4} mine {6..40} > new && git add new && print more >> new
 GIT_EDIT_ACTOR=lk-peer _ST_RUN --land=topic
 GIT_EDIT_ACTOR=lk-self _ST_RUN --commit --text "LK mine" -- new
 _ST_EQ "the file committed whole without a peer's landed line is refused" "$RC:$(git show HEAD:new | grep -c landed)" "1:1"
