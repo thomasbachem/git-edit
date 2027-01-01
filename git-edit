@@ -5166,7 +5166,7 @@ _CARRY_DEST_FREE () {
 		[ "$(_TREE_ENTRY "$2" "$3")" = "120000 $(_WORKTREE_HASH "$1" "$3")" ]
 		return
 	fi
-	[ -f "$1/$3" ] && [ "$1/$3" -ef "$1/$4" ] && return 0
+	[ -f "$1/$3" ] && _SAME_ENTRY "$1/$3" "$1/$4" && return 0
 	[ -f "$1/$3" ] && git -C "$1" cat-file --filters "${2}:$3" 2>/dev/null | cmp -s - "$1/$3"
 }
 
@@ -5215,6 +5215,9 @@ _MOVE_ONTO () {
 _SAME_ENTRY () {
 	# Args: <path> <path>
 	local -a A B
+	# `-ef` compares where a link points, so it only tells two files apart
+	if [ ! -L "$1" ] && [ ! -L "$2" ]; then [ "$1" -ef "$2" ]; return; fi
+	[ -L "$1" ] && [ -L "$2" ] || return 1
 	A=(${=$(command ls -di -- "$1" 2>/dev/null)}) B=(${=$(command ls -di -- "$2" 2>/dev/null)})
 	[ -n "${A[1]}" ] && [ "${A[1]}" = "${B[1]}" ]
 }
@@ -8314,8 +8317,8 @@ _SYNC_CHECKOUT () {
 			elif [ "$SRC" != "$P" ]; then
 				# A rename's new path takes what landed, as a conflict's does, the edits staying
 				# untracked at the old one – a case-only rename's one file taking the new name
-				if [ "$CO/$SRC" -ef "$CO/$P" ]; then
-					mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
+				if _SAME_ENTRY "$CO/$SRC" "$CO/$P"; then
+					_MOVE_ONTO "$CO/$SRC" "$CO/$P"
 					L=""
 				else
 					if [ ! -e "$CO/$P" ] && [ ! -L "$CO/$P" ]; then
@@ -8326,6 +8329,7 @@ _SYNC_CHECKOUT () {
 						esac
 					fi
 					L=", the edits left at $NS"
+					[ -L "$CO/$SRC" ] && L=", the link left at $NS"
 				fi
 				if [ "$HOW" != carry ]; then _CARRY_QUEUE "$SRC" "$P"
 				elif [ "$HE" = "$N" ]; then _CARRY_QUEUE "$SRC" "$P" LEFT "$ITEM – $WHY$L"
@@ -8382,7 +8386,7 @@ _SYNC_CHECKOUT () {
 			WHY=""
 			if [ "$SRC" = "$P" ]; then
 				_MERGE_CMD "${HOOK_BASE:-$FBT}" "$UPTO" "${${HOOK_BASE:+$P}:-$FBN}" "$P" "$P"
-			elif [ "$CO/$SRC" -ef "$CO/$P" ]; then
+			elif _SAME_ENTRY "$CO/$SRC" "$CO/$P"; then
 				# A case-only rename on a filesystem that ignores case is one file, holding the edits
 				# – it takes the new name, the merge taking both other sides from the commits
 				mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
@@ -8424,7 +8428,7 @@ _SYNC_CHECKOUT () {
 		# checkout first, carried before, a case-only rename's file spelled the new way – it is never
 		# written, so a peer's write meanwhile can't be lost, its entry alone taking what landed
 		if [ "$MODE" = "$WTM" ] && cmp -s "$OUTF" "$CO/$SRC" && \
-		   { [ "$SRC" = "$P" ] || { [ "$CO/$SRC" -ef "$CO/$P" ] && _SPELLED_AS "$CO" "$P"; }; }; then
+		   { [ "$SRC" = "$P" ] || { _SAME_ENTRY "$CO/$SRC" "$CO/$P" && _SPELLED_AS "$CO" "$P"; }; }; then
 			if [ "$HOW" = carry ]; then
 				_CARRY_QUEUE "$SRC" "$P" RESYNCED "$ITEM" && RESYNCED+=("$ITEM")
 				continue
@@ -8479,7 +8483,7 @@ _SYNC_CHECKOUT () {
 		# – where it is the new one by another case, a move onto it kept the old spelling, which the file
 		# sheds by a rename of its own – unless edited again since the read, which stays, untracked
 		if [ "$SRC" != "$P" ]; then
-			if [ "$CO/$SRC" -ef "$CO/$P" ]; then mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
+			if _SAME_ENTRY "$CO/$SRC" "$CO/$P"; then mv -f "$CO/$SRC" "$CO/$P" 2>/dev/null
 			elif [ "$(_WORKTREE_HASH "$CO" "$SRC")" = "$OURS" ]; then rm -f "$CO/$SRC"
 			else LEFT+=("$NS – edited again while $WHILE, kept untracked – the edits read before went to $NP")
 			fi
@@ -9593,7 +9597,7 @@ _CARRY_BASE () {
 				_EDITS_LACK_REWRITE "$CO/$P" "$B" "$A" || continue
 			# An old name held by something else, here or at the tip, takes no move back – a carry from
 			# there leaves the file as it is, so it's left to the guard's merge into the new name
-			if [ "$N" != "$P" ] && ! [ "$CO/$N" -ef "$CO/$P" ] && ! _NAME_FREE "$CO" "$REF" "$N"; then
+			if [ "$N" != "$P" ] && ! _SAME_ENTRY "$CO/$N" "$CO/$P" && ! _NAME_FREE "$CO" "$REF" "$N"; then
 				PATHS[K]=""
 				continue
 			fi
@@ -9811,7 +9815,7 @@ _RECONCILE_CHECKOUT () {
 		for P in "${DIFF_PATHS[@]}"; do
 			SRC=${ADDED_LOWER[${(L)P}]}
 			[ -n "${DIFF_O[$P]}" ] && [ -z "${DIFF_N[$P]}" ] && [ -n "$SRC" ] && [ "$SRC" != "$P" ] && \
-				[ "$CO/$P" -ef "$CO/$SRC" ] && CASE_FROM[$SRC]=$P && CASE_TO[$P]=$SRC
+				_SAME_ENTRY "$CO/$P" "$CO/$SRC" && CASE_FROM[$SRC]=$P && CASE_TO[$P]=$SRC
 		done
 	fi
 	# A path the rewrite removed lingers untracked once its entry
@@ -16115,7 +16119,7 @@ _GUARD_WHOLE_LANDINGS () {
 			# A carry reads a file renamed since from its old name – where something else holds that,
 			# here or at the tip, what landed is merged into the new name instead
 			Q=${NAME_WAS[$K:$P]}
-			[ "$KIND" = carry ] && [ -n "$Q" ] && [ -n "$BEFORE" ] && [ -n "$HEAD_BLOB" ] && ! [ "$TOPDIR/$Q" -ef "$TOPDIR/$P" ] && \
+			[ "$KIND" = carry ] && [ -n "$Q" ] && [ -n "$BEFORE" ] && [ -n "$HEAD_BLOB" ] && ! _SAME_ENTRY "$TOPDIR/$Q" "$TOPDIR/$P" && \
 				{ ! _NAME_FREE "$TOPDIR" "$WHOLE_HEAD" "$Q" || ! _MOVE_BACK_STAGED_OK "$TOPDIR" "$P"; } && KIND=merge
 			# What a staged fold's staging is rebuilt from where the checkout holds more than it
 			ST_BASE[$P]=$BEFORE ST_THEIRS[$P]=$HEAD_BLOB ST_FROM[$P]=$FROM
