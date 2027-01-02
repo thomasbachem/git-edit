@@ -87,21 +87,23 @@ local TE_U8=$(locale -a 2>/dev/null | grep -m1 -E '^(en_US\.UTF-8|en_US\.utf8|C\
 printf 'tg\n' > te-g.txt
 # CPU seconds over a run whose gate prints one short line, as load stretches the clock tenfold
 # and a slow machine the whole run – a pass per character costs 30 here, the long line about one
+# Read by a shell of the run's own, as this one's count takes in any older child ending meanwhile
+local TE_CPU
+printf '#!/bin/sh\n"$TE_SELF" "$@"\nTE_RC=$?\ntimes > "$TE_TIMES"\nexit $TE_RC\n' > "$TMP/te-timed" && chmod +x "$TMP/te-timed"
 git config edit.verifyCmd "printf 'TE gate short\n'; exit 1"
-times > "$TMP/te-cpu"
-LC_ALL=${TE_U8:-C} _ST_RUN --commit --text "x" -- te-g.txt
-times >> "$TMP/te-cpu"
+TE_SELF=$SELF TE_TIMES=$TMP/te-short SELF=$TMP/te-timed LC_ALL=${TE_U8:-C} _ST_RUN --commit --text "x" -- te-g.txt
 _ST_OUT_HAS "the run measured against reaching its gate too" '| TE gate short'
 git config edit.verifyCmd "printf 'TE gate CRLF\r\n'; printf 'TE gate \377\nTE gate past the byte\n'; awk 'BEGIN { for (i = 0; i < 8000; i++) printf \"\033[31mred\033[0m te \"; print \"\" }'; exit 1"
-times >> "$TMP/te-cpu"
-LC_ALL=${TE_U8:-C} _ST_RUN --commit --text "x" -- te-g.txt
-times >> "$TMP/te-cpu"
+TE_SELF=$SELF TE_TIMES=$TMP/te-long SELF=$TMP/te-timed LC_ALL=${TE_U8:-C} _ST_RUN --commit --text "x" -- te-g.txt
 git config --unset edit.verifyCmd
 _ST_OUT_HAS "a gate's CRLF line prints" '| TE gate CRLF'
 _ST_OUT_LACKS "with no caret for the line's own ending" 'TE gate CRLF\^M'
 _ST_OUT_HAS "as does the line past a byte no UTF-8 holds" '| TE gate past the byte'
-_ST_CHECK "and a 128 KB colored line in under 10 CPU seconds more than a short one" test "$(awk 'function s(t, a) { split(t, a, /[ms]/); return a[1] * 60 + a[2] }
-	NR % 2 == 0 { c[NR / 2] = s($1) + s($2) } END { print int(c[4] - c[3] - c[2] + c[1]) }' "$TMP/te-cpu")" -lt 10
+# The run's own children alone, user and system, and each reading shown where it fails
+TE_CPU=$(awk 'function s(t, a) { split(t, a, /[ms]/); return a[1] * 60 + a[2] }
+	FNR == 2 { c[++n] = s($1) + s($2) } END { print (n == 2 && c[2] - c[1] < 10 ? "under" : "over") }' "$TMP/te-short" "$TMP/te-long")
+[ "$TE_CPU" = under ] || OUT+=$'\n'"CPU times, short line: $(tr '\n' ' ' < "$TMP/te-short")long: $(tr '\n' ' ' < "$TMP/te-long")"
+_ST_CHECK "and a 128 KB colored line in under 10 CPU seconds more than a short one" test "$TE_CPU" = under
 rm -f te-g.txt
 # A byte above 0x7f prints as itself – as the stand-in for a data backslash, it came back as one
 local TE_LC
