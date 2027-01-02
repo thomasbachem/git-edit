@@ -27525,36 +27525,62 @@ _VERIFY_DIAGNOSE () {
 		BUDGET=$(( SECS * 5 ))
 		[ $BUDGET -lt 30 ] && BUDGET=30
 	fi
-	local -a SPAN
-	SPAN=("${(@f)$(git rev-list --reverse "$ORIG..$NEW" 2>/dev/null)}")
+	# What was rebuilt on it – a side branch merged above never held what fails, so passes unhealed
+	local -a ABOVE
+	git merge-base --is-ancestor "$FAILED" "$ORIG" 2>/dev/null && return 0
+	ABOVE=(${(f)"$(git rev-list --reverse --topo-order --ancestry-path "$FAILED..$NEW" 2>/dev/null)"})
+	# The nearest first, as a fixup or the next commit often heals it, then the tip, telling whether
+	# any does, then halving what lies between – commit by commit the budget ends 5 to 20 up
 	# Spent against the wall clock, not summed per run – whole-second deltas
 	# round a sub-second check down to nothing, and the budget would never bind
-	local -i WALK_T0=$SECONDS CHECKED=0 ABOVE=0
-	local X FOUND="" PAST=false SKIP
-	for X in "${SPAN[@]}"; do
-		if [ "$X" = "$FAILED" ]; then
-			PAST=true
-			continue
+	local -i WALK_T0=$SECONDS N=${#ABOVE} LO=0 HI=0 AT CHECKED=0 OPEN PASSES SPENT=0
+	local -a NEXT=(1 2 4 $N) TRIED
+	local X NEEDS="what the failing one ${${_VERIFY_IN_PLACE:#true}:+now }needs"
+	while (( HI ? HI - LO > 1 : LO < N )); do
+		if (( HI )); then
+			AT=$(( (LO + HI) / 2 ))
+		else
+			while (( NEXT[1] <= LO )); do shift NEXT; done
+			AT=$(( NEXT[1] < N ? NEXT[1] : N ))
 		fi
-		[ "$PAST" = "true" ] || continue
-		ABOVE+=1
-		[ -n "$FOUND" ] && continue
-		[ $(( SECONDS - WALK_T0 )) -ge $BUDGET ] && continue
-		SKIP=false
+		(( SECONDS - WALK_T0 >= BUDGET )) && SPENT=1 && break
+		X=${ABOVE[AT]} PASSES=1
+		# One lacking a path the command names can't pass, nor one git can't check out
 		for P in "${PATHS[@]}"; do
-			git -C "$WT" cat-file -e "$X:$P" 2>/dev/null || SKIP=true
+			git -C "$WT" cat-file -e "$X:$P" 2>/dev/null || PASSES=0
 		done
-		[ "$SKIP" = "true" ] && continue
-		git -C "$WT" checkout -qf --detach "$X" 2>/dev/null || continue
-		CHECKED+=1
-		_VERIFY_RUN "$WT" "$X" "$CMD" /dev/null && FOUND=$X
-		_VERIFY_CLEAN "$WT"
+		(( PASSES )) && { git -C "$WT" checkout -qf --detach "$X" 2>/dev/null || PASSES=0; }
+		if (( PASSES )); then
+			CHECKED+=1
+			_VERIFY_RUN "$WT" "$X" "$CMD" /dev/null || PASSES=0
+			_VERIFY_CLEAN "$WT"
+		fi
+		TRIED+=($AT)
+		if (( PASSES )); then HI=AT; else LO=AT; fi
 	done
-	if [ -n "$FOUND" ]; then
-		PRINT_TEXT "The check passes again above it – that commit carries what the failing one %s:" 33 "${${_VERIFY_IN_PLACE:#true}:+now }needs"
-		_PRINT_COMMIT_LINE "$FOUND" '  first green: %h %s'
-	elif [ $CHECKED -gt 0 ]; then
-		PRINT_TEXT "No commit above it passes either – %s of %s checked within the walk budget" 33 "$CHECKED" "$ABOVE"
+	if (( HI )); then
+		# Those below it no check answered for, any of which may pass
+		OPEN=$(( HI - 1 ))
+		for AT in "${TRIED[@]}"; do (( AT < HI )) && OPEN+=-1; done
+		if (( SPENT )); then
+			PRINT_TEXT "The check passes again above it, by this commit at the latest – %s below it unchecked, as the walk budget ran out:" 33 "$OPEN"
+			_PRINT_COMMIT_LINE "${ABOVE[HI]}" '  green by: %h %s'
+		elif (( OPEN )); then
+			PRINT_TEXT "The check passes again above it, failing still at the one before – that commit most likely carries $NEEDS, %s below it unchecked:" 33 "$OPEN"
+			_PRINT_COMMIT_LINE "${ABOVE[HI]}" '  green again: %h %s'
+		else
+			PRINT_TEXT "The check passes again above it – that commit carries $NEEDS:" 33
+			_PRINT_COMMIT_LINE "${ABOVE[HI]}" '  first green: %h %s'
+		fi
+	elif (( CHECKED )); then
+		OPEN=$(( N - ${#TRIED} ))
+		if (( SPENT )); then
+			PRINT_TEXT "None of the %s commit(s) checked above it passes either – %s more unchecked, as the walk budget ran out" 33 "$CHECKED" "$OPEN"
+		elif (( OPEN )); then
+			PRINT_TEXT "The tip fails it too, and so does every other commit checked above it – %s of %s" 33 "$CHECKED" "$N"
+		else
+			PRINT_TEXT "No commit above it passes either – all %s checked" 33 "$N"
+		fi
 	fi
 	return 0
 }

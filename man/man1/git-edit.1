@@ -2134,9 +2134,12 @@ about it. The commit the failing one replaces runs the same check, or for a
 new commit its parent, where the operation left that unchanged. Where that
 fails too, the failure predates the rewrite, or the check cannot run in that
 worktree at all, so it is not blamed on the operation, which pauses all the
-same. Where it does not, the check climbs the commits above the failure to the
-first one that passes \(em for a fold, the commit carrying what the folded
-code now needs earlier \(em budgeted off the failing run's own duration, which
+same. Where it does not, the check looks above the failure for the commit it
+passes at again \(em for a fold, the one carrying what the folded code now
+needs earlier. It tries the nearest few, then the tip, ending there where that
+fails too, then halves what lies between, and says how many it left unchecked:
+one of those may pass as well. It is budgeted off the failing run's own
+duration, which
 .B edit.verifyBudget
 overrides in seconds.
 .IP
@@ -3730,7 +3733,7 @@ one, and
 steps a single run back down.
 .TP
 .B edit.verifyBudget
-Seconds the post\-failure climb for the first passing commit may spend, zero
+Seconds the post\-failure search for a commit above that passes may spend, zero
 to skip it. Unset, it is five times the failing run's own duration
 (at least 30s).
 .TP
