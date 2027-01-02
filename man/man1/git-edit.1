@@ -1618,11 +1618,21 @@ A result carrying any commit made before the run, its tip or one below a
 commit the \fIcommand\fR added on top, refuses where it takes commits off the
 branch, naming the newest of them, unless
 .B \-\-base
-names the tip it was built on. A descendant of the tip lands as ever, and so
-does anything the \fIcommand\fR builds itself. A rebuild that keeps its
-commits' original committer dates reads as built before the run, and
+names the tip it was built on. So does one built on such a history that the
+\fIcommand\fR went to, or had a rebase replay, and made anew. A descendant of the
+tip lands as ever, and so does anything the \fIcommand\fR builds itself. A
+rebuild that keeps its commits' original committer dates reads as built before
+the run, and
 .B \-\-base
 at the current tip lands it.
+.IP
+.B \-\-base
+says what the history was built on, so take its SHA down as you build, never as
+the run starts, when it names whatever landed meanwhile. Where the history was
+begun while the branch still stood at an earlier tip, going by its first
+commit's date and the branch's reflog, the run refuses too, naming the commits
+whose change it lacks and the way to take them in. One that lacks none of it
+lands, as does a tip the branch had before the caller's own moves.
 .IP
 A reset back to an earlier commit refuses the same way, as it drops whatever
 sits above that commit by then.
@@ -2030,7 +2040,7 @@ there refusing the landing.
 .B \-\-base=\fIsha\fR
 With
 .BR \-\-exec ,
-the tip its result was built on, as a SHA \(em a name like
+the tip its result was built on, as a SHA taken down as you built it \(em a name like
 .B HEAD
 refuses. Where the
 branch has moved past it, the run refuses before the \fIcommand\fR starts,

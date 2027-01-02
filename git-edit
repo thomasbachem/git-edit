@@ -13015,11 +13015,12 @@ _SQUASH_LEAVES_REACHABLE () {
 _REFUSE_EXEC_PREBUILT () {
 	# Args: <orig-head> <new-head> <ref> <commits-made-before-the-run> [<commit `HEAD` went back to,
 	#       or the result was built on, empty for none>
-	#       [<commit built on it with no step going there>]]
+	#       [<commit built on it with no step going there>
+	#       [<history made before the run the result was built on>]]]
 	local ORIG_HEAD=$1
 	local NEW_HEAD=$2
 	local BRANCH=${3#refs/heads/}
-	local PRE_RUN=$4 BELOW=$5 BUILT=$6
+	local PRE_RUN=$4 BELOW=$5 BUILT=$6 FROM=$7 LIKELY=""
 	local -i LEAVING=$(git rev-list --count "$NEW_HEAD..$ORIG_HEAD" 2>/dev/null)
 	# A rewind is the one shape with a mode of its own – a drop names
 	# its commits rather than resetting past whatever the tip has become
@@ -13033,6 +13034,8 @@ _REFUSE_EXEC_PREBUILT () {
 		PRINT_ERR "${BUILT:0:7} was built on ${BELOW:0:7}, below the tip this run started on – landing it drops whatever sat above, a commit that reached $BRANCH meanwhile included"
 	elif [ -n "$BELOW" ]; then
 		PRINT_ERR "HEAD went back to ${BELOW:0:7}, below the tip this run started on, and the result was built there – landing it drops whatever sat above, a commit that reached $BRANCH meanwhile included"
+	elif [ -n "$FROM" ]; then
+		PRINT_ERR "The result was built on ${FROM:0:7}, a history of $PRE_RUN commit(s) made before this run – landing it would drop whatever reached $BRANCH after that one was built"
 	else
 		PRINT_ERR "HEAD moved to ${NEW_HEAD:0:7}, carrying $PRE_RUN commit(s) made before this run – landing a history built elsewhere would drop whatever reached $BRANCH after it was built"
 	fi
@@ -13045,8 +13048,103 @@ _REFUSE_EXEC_PREBUILT () {
 		# Built in the run itself, so on the tip it started on – the one pin that lands it
 		ECHO_E "\e[0;31m  Where dropping those is the point, pin the tip this run started on, refused again if $(_LIT "$BRANCH") has moved past it: git edit --exec --base=${ORIG_HEAD:0:12} -- <the same command>\e[0m" >&2
 	else
-		ECHO_E "\e[0;31m  Name the tip it was built on, refused again if $(_LIT "$BRANCH") has moved past it: git edit --exec --base=<sha> -- ...\e[0m" >&2
+		_TIP_WHEN_MADE "${FROM:-$NEW_HEAD}" "$3" "$ORIG_HEAD"
+		[ -n "$REPLY" ] && LIKELY=" – most likely ${REPLY:0:12}, where $(_LIT "$BRANCH") stood as it was begun, never the tip it has now –"
+		ECHO_E "\e[0;31m  Name the tip it was built on${LIKELY:-,} refused again if $(_LIT "$BRANCH") has moved past it: git edit --exec --base=<sha> -- ...\e[0m" >&2
 	fi
+}
+
+# Puts into `REPLY` the tip <ref> had as the first commit of <built> past <tip> was made, where that
+# is not <tip> – nothing where nothing tells: no reflog, or a rebuild that kept its commits' dates
+_TIP_WHEN_MADE () {
+	# Args: <built> <ref> <tip>
+	local LINE
+	local -i FIRST=0
+	local -a THEIRS OURS KEPT
+	REPLY=""
+	# The line it was built along, as a branch merged in holds older ones
+	THEIRS=(${(f)"$(git log --first-parent --format='%ct %at %an %s' "$1" --not "$3" 2>/dev/null)"})
+	OURS=(${(f)"$(git log --format='%ct %at %an %s' "$3" --not "$1" 2>/dev/null)"})
+	# A replay dates each commit anew, so most dated as the ones they replace tell of dates kept
+	KEPT=(${THEIRS:*OURS})
+	(( ${#THEIRS} == 0 || ${#KEPT} * 2 > ${#THEIRS} )) && return 0
+	for LINE in "${THEIRS[@]}"; do
+		(( FIRST == 0 || ${LINE%% *} < FIRST )) && FIRST=${LINE%% *}
+	done
+	# A tip this caller landed itself, it may have built on while that was still being checked
+	# – a peer's reached it with the landing
+	(( $(git log -1 --format=%ct "$3" 2>/dev/null) <= FIRST )) && _OWN_MOVE "$(git log -g -1 --format=%gs "$2" 2>/dev/null)" && return 0
+	LINE=$(git rev-parse -q --verify "$2@{$FIRST}" 2>/dev/null)
+	[ "$LINE" = "$3" ] || REPLY=$LINE
+}
+
+# Tells whether the move a reflog <subject> names is this caller's
+# – an unlabeled one's being every unlabeled one, which nothing tells apart
+_OWN_MOVE () {
+	# Args: <subject>
+	[ "${1% \[*\]}$_REFLOG_TAG" = "$1" ]
+}
+
+# Fills `reply` with the commits <tip> gained since <was> whose change <new> lacks
+# – none where <new> holds all of it, merging <tip> into it from <was> changing nothing
+_GAINED_MISSING () {
+	# Args: <was> <tip> <new>
+	local -a OURS HELD DIGESTS
+	local -A IN_NEW
+	local -i I
+	OURS=(${(f)"$(git rev-list --no-merges "$2" --not "$1" "$3" 2>/dev/null)"})
+	reply=()
+	(( ${#OURS} )) || return 0
+	HELD=(${(f)"$(git rev-list --no-merges "$1" "$3" --not "$2" 2>/dev/null)"})
+	if _CHANGE_DIGESTS "${OURS[@]}" "${HELD[@]}"; then
+		DIGESTS=("${reply[@]}") reply=()
+		for (( I = ${#OURS} + 1; I <= ${#DIGESTS}; I++ )); do IN_NEW[${DIGESTS[I]}]=1; done
+		for (( I = 1; I <= ${#OURS}; I++ )); do
+			(( ${+IN_NEW[${DIGESTS[I]}]} )) || reply+=("${OURS[I]}")
+		done
+	else
+		reply=("${OURS[@]}")
+	fi
+	(( ${#reply} )) && _MERGE_TREE_TAKES_BASE || return 0
+	[ "$(git merge-tree --write-tree --merge-base="$1" "$3" "$2" 2>/dev/null)" = "$(git rev-parse "$3^{tree}" 2>/dev/null)" ] && reply=()
+	return 0
+}
+
+# Refuses an `--exec --base` result built on a history older than the tip <orig-head> that --base
+# names, a SHA looked up as the run started, say – where it lacks what reached the branch since,
+# unless it is a tip the branch had before this caller's own moves, which going back takes back
+_GUARD_EXEC_BASE () {
+	# Args: <history the result was built on> <orig-head> <new-head> <ref> <run-start>
+	local BUILT=$1 ORIG_HEAD=$2 NEW_HEAD=$3 BRANCH=${4#refs/heads/} WAS LINE PUSHED=""
+	local -a LACKS
+	(( $(_COUNT_MADE_BEFORE "$5" "$ORIG_HEAD" "$BUILT") )) || return 0
+	_TIP_WHEN_MADE "$BUILT" "$4" "$ORIG_HEAD"
+	WAS=$REPLY
+	[ -n "$WAS" ] || return 0
+	for LINE in ${(f)"$(git log -g --format='%H %gs' "$4" 2>/dev/null)"}; do
+		[ "${LINE%% *}" = "$NEW_HEAD" ] && return 0
+		_OWN_MOVE "${LINE#* }" || break
+	done
+	_GAINED_MISSING "$WAS" "$ORIG_HEAD" "$NEW_HEAD"
+	LACKS=("${reply[@]}")
+	(( ${#LACKS} )) || return 0
+	PRINT_ERR "${BUILT:0:7} was begun with $BRANCH at ${WAS:0:7}, so never built on --base ${ORIG_HEAD:0:7} – landing what this run built on it takes back what reached $BRANCH since"
+	ECHO_E "\e[0;31m  It lacks the change of ${#LACKS} commit(s), the newest first:\e[0m" >&2
+	git log --no-walk=unsorted --format='%h %s' "${(@)LACKS[1,10]}" 2>/dev/null | _CARET_LINES | LC_ALL=C sed "s/^/${_RED}    /;s/\$/${_OFF}/" >&2
+	(( ${#LACKS} > 10 )) && ECHO_E "\e[0;31m    … and $(( ${#LACKS} - 10 )) more\e[0m" >&2
+	if _IS_ANCESTOR "$WAS" "$ORIG_HEAD"; then
+		(( ${#OPT_ALLOW_PUSHED} )) && PUSHED=" --allow-pushed"
+		ECHO_E "\e[0;31m  Carry them onto what it built: git edit --exec --base=${ORIG_HEAD:0:12}$PUSHED -- git rebase --onto ${NEW_HEAD:0:12} ${WAS:0:12}\e[0m" >&2
+	else
+		ECHO_E "\e[0;31m  Build it again on the tip – a run starts there, so have the command work on HEAD as it finds it, never go to ${BUILT:0:7}.\e[0m" >&2
+	fi
+	exit 1
+}
+
+# Prints how many commits <new> holds past <old> that were made before <time>
+_COUNT_MADE_BEFORE () {
+	# Args: <time> <old> <new>
+	git log --format=%ct "$2..$3" 2>/dev/null | awk -v t="$1" '$1 < t' | wc -l
 }
 
 # Fills `reply` with where an `--exec` result was built below <orig-head>, the tip the run started
@@ -13058,6 +13156,8 @@ _REFUSE_EXEC_PREBUILT () {
 # further down – ending at the start tip, a detour off that line building nothing it carries
 # A rebase names what it drops in its todo, so its steps count as made, the commit it replays
 # onto and a merged side as brought in – unless it replays nothing, a reset in disguise
+# `REPLY` takes the commit the trace ended at where neither the start tip nor one below it, a
+# history made elsewhere the command went to – whatever it then made anew of that one's commits
 _EXEC_BUILT_BELOW () {
 	# Args: <orig-head> <new-head>
 	setopt local_options extended_glob
@@ -13066,7 +13166,7 @@ _EXEC_BUILT_BELOW () {
 	local -a LOGGED HASH PARENTS SUBJ REB START RANGE F BROUGHT match mbegin mend
 	local -A MADE IN
 	local -i I J N
-	reply=()
+	reply=() REPLY=""
 	LOGGED=("${(@f)$(git reflog --format='%H %P%x09%gs' HEAD 2>/dev/null)}")
 	for ENTRY in "${LOGGED[@]}"; do
 		[ -n "$ENTRY" ] || continue
@@ -13113,6 +13213,11 @@ _EXEC_BUILT_BELOW () {
 		fi
 		if [ "${REB[I]}" = 1 ]; then
 			MADE[$L]=1
+			# One naming the branch it replays starts there, never where `HEAD` was
+			# – as `ORIG_HEAD` tells of the last, while nothing since wrote that too
+			if [ "${START[I]}" = 1 ] && [[ "${(j::)START[1,I-1]}" != *1* && $'\n'"${(pj:\n:)SUBJ[1,I-1]}" != *$'\n'(reset:|merge |pull)* ]]; then
+				PREV=$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null) || PREV=${HASH[I + 1]:-$ORIG}
+			fi
 			L=$PREV
 			continue
 		fi
@@ -13134,6 +13239,7 @@ _EXEC_BUILT_BELOW () {
 		MADE[$L]=1
 		L=$PREV
 	done
+	[ "$L" = "$ORIG" ] || _IS_ANCESTOR "$ORIG" "$L" || REPLY=$L
 	# What the walk never made – a commit plumbing built, or one off its line – shows in the result
 	# itself: a commit on a parent below the tip, or on none, that nothing brought in
 	RANGE=("${(@f)$(git rev-list --reverse --parents "$2" --not "$ORIG" "${BROUGHT[@]}" 2>/dev/null)}")
@@ -13710,9 +13816,7 @@ GIT_EXEC () {
 	# drops nothing, and `--base` names the tip the history was built on
 	if [ -z "$EXEC_BASE" ] && ! _IS_ANCESTOR "$ORIG_HEAD" "$NEW_HEAD"; then
 		local -i PRE_RUN=0
-		if ! _IS_ANCESTOR "$NEW_HEAD" "$ORIG_HEAD"; then
-			PRE_RUN=$(git log --format=%ct "$ORIG_HEAD..$NEW_HEAD" 2>/dev/null | awk -v t="$RUN_START" '$1 < t' | wc -l)
-		fi
+		_IS_ANCESTOR "$NEW_HEAD" "$ORIG_HEAD" || PRE_RUN=$(_COUNT_MADE_BEFORE "$RUN_START" "$ORIG_HEAD" "$NEW_HEAD")
 		if _IS_ANCESTOR "$NEW_HEAD" "$ORIG_HEAD" || (( PRE_RUN > 0 )); then
 			_REFUSE_EXEC_PREBUILT "$ORIG_HEAD" "$NEW_HEAD" "$REF" "$PRE_RUN"
 			exit 1
@@ -13725,6 +13829,18 @@ GIT_EXEC () {
 			_REFUSE_EXEC_PREBUILT "$ORIG_HEAD" "$NEW_HEAD" "$REF" 0 "${reply[@]}"
 			exit 1
 		fi
+		# Or on a history made before the run, each commit of which the command then made anew
+		local FROM=$REPLY
+		[ -n "$FROM" ] && PRE_RUN=$(_COUNT_MADE_BEFORE "$RUN_START" "$ORIG_HEAD" "$FROM")
+		if (( PRE_RUN > 0 )); then
+			_REFUSE_EXEC_PREBUILT "$ORIG_HEAD" "$NEW_HEAD" "$REF" "$PRE_RUN" "" "" "$FROM"
+			exit 1
+		fi
+	# A named base is taken at its word only while the history gone to could have been built on it
+	# – a placement's and git-edit's own runs build on the tip alone
+	elif [ -n "$EXEC_BASE" ] && [ -z "$EXEC_LABEL$EXEC_PLACE_KIND" ] && ! _IS_ANCESTOR "$ORIG_HEAD" "$NEW_HEAD"; then
+		_EXEC_BUILT_BELOW "$ORIG_HEAD" "$NEW_HEAD"
+		[ -n "$REPLY" ] && _GUARD_EXEC_BASE "$REPLY" "$ORIG_HEAD" "$NEW_HEAD" "$REF" "$RUN_START"
 	fi
 
 	# Message guard – a hand-rolled rebuild loop is the one place a message gets retyped,
